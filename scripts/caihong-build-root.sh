@@ -18,7 +18,8 @@ distribution=${3:-}
 source "$project_dir/config/omarchy.env"
 arch_mirror=${ARCHLINUXARM_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/archlinuxarm}
 arch_mirror=${arch_mirror%/}
-omarchy_arm_mirror=${OMARCHY_ARM_MIRROR%/}
+omarchy_arm_mirror=${OMARCHY_ARM_MIRROR:-https://arm-stable-mirror.omarchy.org}
+omarchy_arm_mirror=${omarchy_arm_mirror%/}
 arch_archive=${ARCHLINUXARM_ARCHIVE:-"$project_dir/downloads/ArchLinuxARM-aarch64-latest.tar.gz"}
 armada_image=${ARMADA_IMAGE:-ghcr.io/armada-os/armada:stable}
 ready_marker=.caihong-build-root-ready
