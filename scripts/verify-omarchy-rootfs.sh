@@ -109,7 +109,9 @@ usr/local/sbin/caihong-clean-pogo-kde
 usr/local/sbin/caihong-display-input
 usr/local/sbin/caihong-flashlight-panel
 etc/systemd/system/caihong-fix-kwin-brightness.service
-etc/systemd/system/caihong-clean-pogo-kde.service'
+etc/systemd/system/caihong-clean-pogo-kde.service
+home/alarm/.local/state/omarchy/toggles/hypr/no-animations.lua
+home/alarm/.local/state/omarchy/toggles/hypr/window-opaque.lua'
 
 for relative in $forbidden_paths; do
 	if [ -e "$target/$relative" ] || [ -L "$target/$relative" ]; then
@@ -147,7 +149,8 @@ if command -v chroot >/dev/null 2>&1 &&
 	done
 	for forbidden_pkg in linux-aarch64 plasma-login-manager sddm \
 		omarchy-power-profiles-daemon omarchy-boot-secure; do
-		if chroot "$target" pacman -Qq "$forbidden_pkg" >/dev/null 2>&1; then
+		installed=$(chroot "$target" pacman -Qq "$forbidden_pkg" 2>/dev/null || true)
+		if [ "$installed" = "$forbidden_pkg" ]; then
 			echo "forbidden package present in Omarchy rootfs: $forbidden_pkg" >&2
 			exit 1
 		fi

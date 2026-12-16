@@ -645,6 +645,10 @@ if [[ -n $omarchy_provision_bin ]]; then
 		"$omarchy_provision_bin" --first-install; then
 		echo "warning: omarchy-provision-user exited non-zero inside offline chroot" >&2
 	fi
+	# Clear VM-only graphics toggles if the offline image was built on a VM runner.
+	rm -f -- \
+		"$rootfs/home/$omarchy_user/.local/state/omarchy/toggles/hypr/no-animations.lua" \
+		"$rootfs/home/$omarchy_user/.local/state/omarchy/toggles/hypr/window-opaque.lua"
 	# Re-apply Caihong hardware Lua defaults in case user provisioning refreshed defaults.
 	wire_caihong_hypr "$rootfs/home/$omarchy_user/.config"
 	"$chroot_tool" "$rootfs" "${chroot_env[@]}" \
