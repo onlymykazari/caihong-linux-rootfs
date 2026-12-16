@@ -616,24 +616,41 @@ wire_caihong_hypr "$rootfs/home/$omarchy_user/.config"
 "$chroot_tool" "$rootfs" "${chroot_env[@]}" \
 	chown -R "$omarchy_user:$omarchy_user" "/home/$omarchy_user"
 
-# Configure greetd via Omarchy's own login helper when available.
+# Configure greetd for the pre-provisioned user via Omarchy's own login helper.
+omarchy_login_bin=""
 if [[ -x $rootfs/usr/share/omarchy/bin/omarchy-system-login ]]; then
-	"$chroot_tool" "$rootfs" "${chroot_env[@]}" \
-		/usr/share/omarchy/bin/omarchy-system-login --reset || true
+	omarchy_login_bin=/usr/share/omarchy/bin/omarchy-system-login
+elif [[ -x $rootfs/usr/bin/omarchy-system-login ]]; then
+	omarchy_login_bin=/usr/bin/omarchy-system-login
+fi
+if [[ -n $omarchy_login_bin ]]; then
+	"$chroot_tool" "$rootfs" "${chroot_env[@]}" "$omarchy_login_bin" "$omarchy_user"
+else
+	echo "warning: omarchy-system-login binary not found in rootfs" >&2
 fi
 
 # Run Omarchy's offline per-user finalization so first boot lands directly in a ready desktop.
+omarchy_provision_bin=""
 if [[ -x $rootfs/usr/share/omarchy/bin/omarchy-provision-user ]]; then
-	"$chroot_tool" "$rootfs" /usr/bin/env -i \
+	omarchy_provision_bin=/usr/share/omarchy/bin/omarchy-provision-user
+elif [[ -x $rootfs/usr/bin/omarchy-provision-user ]]; then
+	omarchy_provision_bin=/usr/bin/omarchy-provision-user
+fi
+if [[ -n $omarchy_provision_bin ]]; then
+	if ! "$chroot_tool" "$rootfs" /usr/bin/env -i \
 		HOME="/home/$omarchy_user" USER="$omarchy_user" LOGNAME="$omarchy_user" \
 		LANG=en_US.UTF-8 PATH=/usr/share/omarchy/bin:/usr/local/bin:/usr/bin \
 		OMARCHY_PATH=/usr/share/omarchy OMARCHY_SETUP_CONTEXT=iso-chroot \
 		runuser -u "$omarchy_user" -- \
-		/usr/share/omarchy/bin/omarchy-provision-user --first-install || true
+		"$omarchy_provision_bin" --first-install; then
+		echo "warning: omarchy-provision-user exited non-zero inside offline chroot" >&2
+	fi
 	# Re-apply Caihong hardware Lua defaults in case user provisioning refreshed defaults.
 	wire_caihong_hypr "$rootfs/home/$omarchy_user/.config"
 	"$chroot_tool" "$rootfs" "${chroot_env[@]}" \
 		chown -R "$omarchy_user:$omarchy_user" "/home/$omarchy_user/.config"
+else
+	echo "warning: omarchy-provision-user binary not found in rootfs" >&2
 fi
 
 echo "enabling Omarchy and Caihong systemd services"

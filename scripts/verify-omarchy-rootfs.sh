@@ -52,7 +52,8 @@ etc/systemd/system/multi-user.target.wants/caihong-wifi-regdom.service
 etc/systemd/system/multi-user.target.wants/caihong-pacman-sandbox.service
 etc/systemd/system/multi-user.target.wants/caihong-auto-brightness.service
 etc/systemd/system/multi-user.target.wants/sshd.service
-etc/systemd/system/graphical.target.wants/greetd.service
+etc/systemd/system/display-manager.service
+etc/greetd/config.toml
 etc/systemd/system/timers.target.wants/caihong-pen-autoconnect.timer
 etc/systemd/system/timers.target.wants/caihong-pen-charge.timer
 etc/systemd/system/timers.target.wants/caihong-pen-pair.timer
@@ -108,8 +109,7 @@ usr/local/sbin/caihong-clean-pogo-kde
 usr/local/sbin/caihong-display-input
 usr/local/sbin/caihong-flashlight-panel
 etc/systemd/system/caihong-fix-kwin-brightness.service
-etc/systemd/system/caihong-clean-pogo-kde.service
-etc/systemd/system/display-manager.service'
+etc/systemd/system/caihong-clean-pogo-kde.service'
 
 for relative in $forbidden_paths; do
 	if [ -e "$target/$relative" ] || [ -L "$target/$relative" ]; then
@@ -117,6 +117,15 @@ for relative in $forbidden_paths; do
 		exit 1
 	fi
 done
+
+dm_target=$(readlink -- "$target/etc/systemd/system/display-manager.service" 2>/dev/null || true)
+case "$dm_target" in
+	*/greetd.service) ;;
+	*)
+		echo "display-manager.service does not point to greetd.service: ${dm_target:-unset}" >&2
+		exit 1
+		;;
+esac
 
 grep -qx 'DisableSandboxFilesystem' "$target/etc/pacman.conf" || {
 	echo "Omarchy pacman.conf is missing DisableSandboxFilesystem" >&2
