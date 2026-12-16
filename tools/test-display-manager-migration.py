@@ -218,6 +218,19 @@ class DisplayManagerMigrationTests(unittest.TestCase):
         self.assertTrue((self.work / 'sddm-installed').exists())
         self.assertFalse(self.log.exists())
 
+    def test_omarchy_target_skips_display_manager_migration(self):
+        pacman = self.root / 'usr/bin/pacman'
+        pacman.parent.mkdir(parents=True)
+        pacman.write_text('#!/bin/sh\nexec fake-pacman "$@"\n')
+        pacman.chmod(0o755)
+        dist = self.root / 'usr/share/caihong-platform/distribution'
+        dist.parent.mkdir(parents=True)
+        dist.write_text('omarchy\n')
+
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.log.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

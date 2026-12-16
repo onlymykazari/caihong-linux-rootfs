@@ -23,8 +23,8 @@ COMPONENTS = {
 }
 
 
-def pacman_package(stage, output, version):
-    dependencies = list(RUNTIME_PACKAGES['archlinuxarm'])
+def pacman_package(stage, output, version, distribution='archlinuxarm'):
+    dependencies = list(RUNTIME_PACKAGES[distribution])
     reader = stage / 'usr/local/libexec/caihong-nvram-mac'
     dynamic = subprocess.run(['readelf', '-d', str(reader)], check=True,
                              capture_output=True, text=True).stdout
@@ -33,18 +33,31 @@ def pacman_package(stage, output, version):
         dependencies.append(f'libcrypto.so={crypto.group(1)}-64')
     size = sum(path.lstat().st_size for path in (stage / 'usr').rglob('*')
                if path.is_file() or path.is_symlink())
-    records = ['pkgname = caihong-platform', 'pkgbase = caihong-platform',
-               f'pkgver = {version}-1', 'pkgdesc = Caihong device support including NPU runtime',
+    pkgname = 'caihong-platform-omarchy' if distribution == 'omarchy' else 'caihong-platform'
+    pkgdesc = ('Caihong device support including NPU runtime for Omarchy'
+               if distribution == 'omarchy'
+               else 'Caihong device support including NPU runtime')
+    records = [f'pkgname = {pkgname}', f'pkgbase = {pkgname}',
+               f'pkgver = {version}-1', f'pkgdesc = {pkgdesc}',
                'url = https://github.com/Osilvfe/caihong-linux-rootfs',
                f'builddate = {os.environ.get("SOURCE_DATE_EPOCH", str(int(time.time())))}',
                f'size = {size}', 'arch = aarch64', 'license = LicenseRef-Caihong-Bundle']
     records.extend(f'depend = {name}' for name in dependencies)
-    for name, provided_version in COMPONENTS.items():
+    components = dict(COMPONENTS)
+    if distribution == 'omarchy':
+        components.pop('plasma-camera', None)
+        records.extend((f'provides = caihong-platform={version}',
+                        'conflict = caihong-platform',
+                        f'provides = omarchy-power-profiles-daemon={COMPONENTS["power-profiles-daemon"]}',
+                        'conflict = omarchy-power-profiles-daemon',
+                        'replaces = omarchy-power-profiles-daemon'))
+    for name, provided_version in components.items():
         provided = f'{name}={provided_version}' if provided_version else name
         records.extend((f'provides = {provided}', f'conflict = {name}', f'replaces = {name}'))
     records.extend(('provides = libcamera.so=0.7-64',
-                    'provides = libcamera-base.so=0.7-64',
-                    'conflict = sddm', 'conflict = sddm-kcm'))
+                    'provides = libcamera-base.so=0.7-64'))
+    if distribution == 'archlinuxarm':
+        records.extend(('conflict = sddm', 'conflict = sddm-kcm'))
     (stage / '.PKGINFO').write_text('\n'.join(records) + '\n')
     shutil.copy2(PROJECT / 'packaging/caihong-platform/caihong-platform.install', stage / '.INSTALL')
     subprocess.run(['bsdtar', '--uid', '0', '--gid', '0', '--format=mtree',
@@ -140,7 +153,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('stage', type=Path)
     parser.add_argument('release', type=Path)
-    parser.add_argument('--distribution', choices=('archlinuxarm', 'armada'), required=True)
+    parser.add_argument('--distribution', choices=('archlinuxarm', 'armada', 'omarchy'), required=True)
     parser.add_argument('--version', required=True)
     arguments = parser.parse_args()
     stage = arguments.stage.resolve()
@@ -180,7 +193,11 @@ def main():
     if arguments.distribution == 'archlinuxarm':
         output = release / f'caihong-platform-{version}-1-aarch64.pkg.tar.zst'
         pointer = 'CAIHONG_PLATFORM_PACKAGE_ARCHLINUXARM'
-        build = pacman_package
+        build = lambda s, o, v: pacman_package(s, o, v, 'archlinuxarm')
+    elif arguments.distribution == 'omarchy':
+        output = release / f'caihong-platform-omarchy-{version}-1-aarch64.pkg.tar.zst'
+        pointer = 'CAIHONG_PLATFORM_PACKAGE_OMARCHY'
+        build = lambda s, o, v: pacman_package(s, o, v, 'omarchy')
     else:
         output = release / f'caihong-platform-{version}-1.aarch64.rpm'
         pointer = 'CAIHONG_PLATFORM_PACKAGE_ARMADA'

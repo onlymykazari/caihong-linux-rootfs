@@ -1,0 +1,59 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Keep pacman's filesystem sandbox disabled when the active kernel does not
+# expose Landlock (current Caihong 7.3 kernel has CONFIG_SECURITY_LANDLOCK=n).
+# Omarchy's omarchy-apply-pacman rewrites /etc/pacman.conf from upstream
+# templates without this setting, so this helper keeps pacman usable across
+# Omarchy updates until Landlock is enabled in the kernel.
+set -eu
+CDPATH=
+
+pacman_conf=${CAIHONG_PACMAN_CONF:-/etc/pacman.conf}
+lsm_path=${CAIHONG_SECURITY_LSM:-/sys/kernel/security/lsm}
+force=0
+
+if [ "${1:-}" = --force ]; then
+	force=1
+fi
+
+if [ "$force" != 1 ] && [ -r "$lsm_path" ]; then
+	case ",$(cat "$lsm_path")," in
+		*,landlock,*) exit 0 ;;
+	esac
+fi
+
+[ -f "$pacman_conf" ] || exit 0
+
+if grep -q '^DisableSandboxFilesystem$' "$pacman_conf"; then
+	exit 0
+fi
+
+tmp=$(mktemp "${pacman_conf}.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+
+if grep -q '^#DisableSandboxFilesystem$' "$pacman_conf"; then
+	awk '{
+		if (!done && $0 == "#DisableSandboxFilesystem") {
+			print "DisableSandboxFilesystem"
+			done = 1
+		} else {
+			print
+		}
+	}' "$pacman_conf" > "$tmp"
+elif grep -q '^\[options\]$' "$pacman_conf"; then
+	awk '{
+		print
+		if (!done && $0 == "[options]") {
+			print "DisableSandboxFilesystem"
+			done = 1
+		}
+	}' "$pacman_conf" > "$tmp"
+else
+	rm -f -- "$tmp"
+	trap - EXIT
+	exit 0
+fi
+
+chmod 0644 "$tmp"
+mv -f -- "$tmp" "$pacman_conf"
+trap - EXIT

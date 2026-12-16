@@ -86,6 +86,8 @@ jobs:
           sudo -E env PATH="$PATH" \
             DISTRIBUTION=archlinuxarm scripts/build-caihong-platform-package.sh release
           sudo -E env PATH="$PATH" \
+            DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
+          sudo -E env PATH="$PATH" \
             DISTRIBUTION=armada LIBDIR=lib64 \
             scripts/build-caihong-platform-package.sh release
           sudo chown -R "$USER:$USER" release
@@ -128,7 +130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distribution: [archlinuxarm, armada]
+        distribution: [archlinuxarm, armada, omarchy]
     steps:
       - uses: actions/checkout@v4
 
@@ -151,6 +153,16 @@ jobs:
             build/pacman-cache
           key: archlinuxarm-${{ runner.os }}-${{ hashFiles('config/dependencies.env', 'scripts/package-archlinuxarm-rootfs.sh') }}
           restore-keys: archlinuxarm-${{ runner.os }}-
+
+      - name: Restore Omarchy package downloads
+        if: matrix.distribution == 'omarchy'
+        uses: actions/cache@v4
+        with:
+          path: |
+            downloads
+            build/omarchy-pacman-cache
+          key: omarchy-${{ runner.os }}-${{ hashFiles('config/dependencies.env', 'config/omarchy.env', 'scripts/package-omarchy-rootfs.sh') }}
+          restore-keys: omarchy-${{ runner.os }}-
 
       - name: Install Armada dependencies
         if: matrix.distribution == 'armada'
@@ -219,6 +231,22 @@ jobs:
             "release/caihong-armada-rootfs-$kernel_release.ext4.sparse.img"
           sudo chown -R "$USER:$USER" release
 
+      - name: Build Omarchy rootfs
+        if: matrix.distribution == 'omarchy'
+        run: |
+          kernel_release=$(cat release/KERNEL_RELEASE)
+          sudo -E env \
+            CHROOT_TOOL=chroot \
+            KERNEL_PACKAGE="$PWD/release/$(cat release/LINUX_CAIHONG_PACKAGE)" \
+            CAIHONG_PLATFORM_PACKAGE="$PWD/release/$(cat release/CAIHONG_PLATFORM_PACKAGE_OMARCHY)" \
+            MODULE_TREE="$PWD/modules-current" \
+            OUTPUT_FORMAT=ext4 \
+            SPARSE_IMAGE=1 \
+            USE_PROXY=0 \
+            scripts/package-omarchy-rootfs.sh \
+            "release/caihong-omarchy-rootfs-$kernel_release.ext4.sparse.img"
+          sudo chown -R "$USER:$USER" release build/omarchy-pacman-cache downloads
+
       - name: Cache rootfs build
         uses: actions/cache/save@v4
         with:
@@ -265,6 +293,13 @@ jobs:
           path: release/*rootfs-*.ext4.sparse.img
           fail-on-cache-miss: true
 
+      - name: Restore Omarchy rootfs
+        uses: actions/cache/restore@v4
+        with:
+          key: caihong-rootfs-omarchy-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/*rootfs-*.ext4.sparse.img
+          fail-on-cache-miss: true
+
       - name: Restore rootfs permissions
         run: chmod -R u+rwX release
 
@@ -294,46 +329,66 @@ jobs:
             --manifest release/armada-release-manifest.json \
             --checksums release/SHA256SUMS.armada
 
+      - name: Prepare Omarchy release assets
+        run: |
+          kernel_release=$(cat release/KERNEL_RELEASE)
+          scripts/prepare-release-assets.py \
+            --release-dir release \
+            --distribution omarchy \
+            --rootfs "release/caihong-omarchy-rootfs-$kernel_release.ext4.sparse.img" \
+            --dependencies build/dependencies.resolved.env \
+            --assets release/omarchy-assets \
+            --notes release/OMARCHY_NOTES.md \
+            --manifest release/omarchy-release-manifest.json \
+            --checksums release/SHA256SUMS.omarchy
+
       - name: Assemble publishable release assets
         run: |
           set -euo pipefail
-          for source in release/armada-assets/*; do
-            target=release/assets/${source##*/}
-            if [[ -e $target ]]; then
-              case ${source##*/} in
-                caihong-boot-*.img) cmp "$source" "$target" ;;
-                *)
-                  echo "unexpected duplicate release asset: ${source##*/}" >&2
-                  exit 1
-                  ;;
-              esac
-              rm "$source"
-            else
-              mv "$source" "$target"
-            fi
+          for extra_dir in release/armada-assets release/omarchy-assets; do
+            for source in "$extra_dir"/*; do
+              target=release/assets/${source##*/}
+              if [[ -e $target ]]; then
+                case ${source##*/} in
+                  caihong-boot-*.img|linux-caihong-*-aarch64.pkg.tar.zst) cmp "$source" "$target" ;;
+                  *)
+                    echo "unexpected duplicate release asset: ${source##*/}" >&2
+                    exit 1
+                    ;;
+                esac
+                rm "$source"
+              else
+                mv "$source" "$target"
+              fi
+            done
+            rmdir "$extra_dir"
           done
-          rmdir release/armada-assets
 
           shopt -s nullglob
           boot=(release/assets/caihong-boot-*.img)
           arch_rootfs=(release/assets/caihong-rootfs-*.ext4.sparse.img.zst*)
           armada_rootfs=(release/assets/caihong-armada-rootfs-*.ext4.sparse.img.zst*)
+          omarchy_rootfs=(release/assets/caihong-omarchy-rootfs-*.ext4.sparse.img.zst*)
           pacman=(release/assets/linux-caihong-*-aarch64.pkg.tar.zst)
           rpm=(release/assets/linux-caihong-*-1.aarch64.rpm)
-          platform_pacman=(release/assets/caihong-platform-*-aarch64.pkg.tar.zst)
+          platform_pacman=(release/assets/caihong-platform-[0-9]*-aarch64.pkg.tar.zst)
+          platform_omarchy=(release/assets/caihong-platform-omarchy-*-aarch64.pkg.tar.zst)
           platform_rpm=(release/assets/caihong-platform-*-1.aarch64.rpm)
           (( ${#boot[@]} == 2 ))
           (( ${#arch_rootfs[@]} >= 1 ))
           (( ${#armada_rootfs[@]} >= 1 ))
+          (( ${#omarchy_rootfs[@]} >= 1 ))
           (( ${#pacman[@]} == 1 ))
           (( ${#rpm[@]} == 1 ))
           (( ${#platform_pacman[@]} == 1 ))
+          (( ${#platform_omarchy[@]} == 1 ))
           (( ${#platform_rpm[@]} == 1 ))
           for asset in release/assets/*; do
             case ${asset##*/} in
               caihong-boot-*.img|\
               caihong-rootfs-*.ext4.sparse.img.zst*|\
               caihong-armada-rootfs-*.ext4.sparse.img.zst*|\
+              caihong-omarchy-rootfs-*.ext4.sparse.img.zst*|\
               linux-caihong-*-aarch64.pkg.tar.zst|\
               linux-caihong-*-1.aarch64.rpm|\
               caihong-platform-*-aarch64.pkg.tar.zst|\
@@ -348,6 +403,8 @@ jobs:
           {
             printf '%s\n\n' '## Arch Linux ARM'
             cat release/ARCH_NOTES.md
+            printf '\n%s\n\n' '## Omarchy'
+            cat release/OMARCHY_NOTES.md
             printf '\n%s\n\n' '## Armada'
             cat release/ARMADA_NOTES.md
           } > release/RELEASE_NOTES.md
@@ -392,7 +449,7 @@ jobs:
             done
             while IFS= read -r asset; do
               case "$asset" in
-                caihong-boot-*|caihong-rootfs-*|caihong-armada-rootfs-*|linux-caihong-*|caihong-platform-*|caihong-npu-*|caihong-armada-release-manifest.json|arch-release-manifest.json|armada-release-manifest.json|SHA256SUMS.arch|SHA256SUMS.armada|ARMADA_NOTES.md)
+                caihong-boot-*|caihong-rootfs-*|caihong-armada-rootfs-*|caihong-omarchy-rootfs-*|linux-caihong-*|caihong-platform-*|caihong-npu-*|caihong-armada-release-manifest.json|arch-release-manifest.json|armada-release-manifest.json|omarchy-release-manifest.json|SHA256SUMS.arch|SHA256SUMS.armada|SHA256SUMS.omarchy|ARMADA_NOTES.md|OMARCHY_NOTES.md)
                   if [[ -z ${current_assets[$asset]+present} ]]; then
                     gh release delete-asset "$tag" "$asset" --yes
                   fi

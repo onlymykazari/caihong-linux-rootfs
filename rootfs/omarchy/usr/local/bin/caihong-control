@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Interactive Omarchy hardware control menu for OnePlus Pad Pro / Pad 2 (caihong).
+set -euo pipefail
+
+choose()
+{
+	local header=$1
+	shift
+	if command -v gum >/dev/null 2>&1; then
+		gum choose --header "$header" "$@"
+	else
+		printf '%s\n' "$header" >&2
+		local i=1 item
+		for item in "$@"; do
+			printf '  %d) %s\n' "$i" "$item" >&2
+			i=$((i + 1))
+		done
+		printf 'Select [1-%d]: ' "$#" >&2
+		local pick
+		read -r pick
+		if [[ $pick =~ ^[0-9]+$ ]] && (( pick >= 1 && pick <= $# )); then
+			printf '%s\n' "${!pick}"
+		fi
+	fi
+}
+
+pause_key()
+{
+	printf '\nPress Enter to continue...'
+	read -r _
+}
+
+while true; do
+	action=$(choose "Caihong Hardware Control (OnePlus Pad Pro)" \
+		"Battery & Charge Status" \
+		"Set Charge Limit (75% - 80%)" \
+		"Toggle Charge Bypass" \
+		"Toggle Auto-Brightness Daemon" \
+		"Toggle Rear Flashlight" \
+		"Wi-Fi Hotspot Control" \
+		"Keyboard Status & Mode" \
+		"NPU Status" \
+		"Boot Slot Status" \
+		"Reboot to Android" \
+		"Exit") || break
+
+	case "$action" in
+		"Battery & Charge Status")
+			caihong-charge status || true
+			pause_key
+			;;
+		"Set Charge Limit (75% - 80%)")
+			sudo caihong-charge limit 75 80 --save || true
+			pause_key
+			;;
+		"Toggle Charge Bypass")
+			state=$(choose "Charge Bypass" "on" "off" "Cancel") || continue
+			case "$state" in
+				on|off) sudo caihong-charge bypass "$state" || true; pause_key ;;
+			esac
+			;;
+		"Toggle Auto-Brightness Daemon")
+			if systemctl is-active --quiet caihong-auto-brightness.service; then
+				sudo systemctl disable --now caihong-auto-brightness.service || true
+				echo "Auto-brightness disabled."
+			else
+				sudo systemctl enable --now caihong-auto-brightness.service || true
+				echo "Auto-brightness enabled."
+			fi
+			pause_key
+			;;
+		"Toggle Rear Flashlight")
+			state=$(choose "Rear Flashlight" "on (40)" "on (100)" "off" "status" "Cancel") || continue
+			case "$state" in
+				"on (40)") sudo caihong-flashlight on 40 || true; pause_key ;;
+				"on (100)") sudo caihong-flashlight on 100 || true; pause_key ;;
+				off|status) sudo caihong-flashlight "$state" || true; pause_key ;;
+			esac
+			;;
+		"Wi-Fi Hotspot Control")
+			state=$(choose "Wi-Fi Hotspot" "status" "start" "stop" "Cancel") || continue
+			case "$state" in
+				status|start|stop) sudo caihong-hotspot "$state" || true; pause_key ;;
+			esac
+			;;
+		"Keyboard Status & Mode")
+			busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 GetStatus || true
+			mode=$(choose "Keyboard Action" "Standard F-keys first" "Media icons first" "Enable touchpad" "Disable touchpad" "Back") || continue
+			case "$mode" in
+				"Standard F-keys first")
+					sudo busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 SetMediaKeys b false || true
+					pause_key
+					;;
+				"Media icons first")
+					sudo busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 SetMediaKeys b true || true
+					pause_key
+					;;
+				"Enable touchpad")
+					sudo busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 SetTouchpad b true || true
+					pause_key
+					;;
+				"Disable touchpad")
+					sudo busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 SetTouchpad b false || true
+					pause_key
+					;;
+			esac
+			;;
+		"NPU Status")
+			sudo caihong-npu-info || true
+			pause_key
+			;;
+		"Boot Slot Status")
+			sudo caihong-slot status || true
+			pause_key
+			;;
+		"Reboot to Android")
+			confirm=$(choose "Reboot to Android slot?" "Cancel" "Yes, reboot to Android") || continue
+			if [[ $confirm == "Yes, reboot to Android" ]]; then
+				sudo caihong-slot android --reboot
+			fi
+			;;
+		"Exit"|'')
+			break
+			;;
+	esac
+done

@@ -21,6 +21,11 @@ if [ "${CAIHONG_PLATFORM_SKIP_DISPLAY_MANAGER:-0}" = 1 ]; then
 	exit 0
 fi
 
+if [ -r "$root/usr/share/caihong-platform/distribution" ] &&
+	[ "$(cat "$root/usr/share/caihong-platform/distribution")" = omarchy ]; then
+	exit 0
+fi
+
 # Only the incremental update installer is allowed to replace SDDM.  Image
 # builders install and enable PLM themselves and must not run this migration.
 if [ "${CAIHONG_PLATFORM_UPDATE_INSTALL:-0}" != 1 ]; then

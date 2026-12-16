@@ -1,0 +1,13 @@
+[Unit]
+Description=Caihong ambient-light automatic brightness controller
+After=iio-sensor-proxy.service caihong-ssc.service
+Wants=iio-sensor-proxy.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/caihong-auto-brightness
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

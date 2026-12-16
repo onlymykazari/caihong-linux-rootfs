@@ -13,8 +13,12 @@ project_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
 command=${1:-}
 root=${2:-}
 distribution=${3:-}
+# shellcheck source=../config/omarchy.env
+# shellcheck disable=SC1091
+source "$project_dir/config/omarchy.env"
 arch_mirror=${ARCHLINUXARM_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/archlinuxarm}
 arch_mirror=${arch_mirror%/}
+omarchy_arm_mirror=${OMARCHY_ARM_MIRROR%/}
 arch_archive=${ARCHLINUXARM_ARCHIVE:-"$project_dir/downloads/ArchLinuxARM-aarch64-latest.tar.gz"}
 armada_image=${ARMADA_IMAGE:-ghcr.io/armada-os/armada:stable}
 ready_marker=.caihong-build-root-ready
@@ -101,8 +105,8 @@ if [[ $command == cleanup ]]; then
 	exit 0
 fi
 
-[[ $distribution == archlinuxarm || $distribution == armada ]] || \
-	fail "distribution must be archlinuxarm or armada"
+[[ $distribution == archlinuxarm || $distribution == armada || $distribution == omarchy ]] || \
+	fail "distribution must be archlinuxarm, armada or omarchy"
 if [[ -f $root/$ready_marker ]] && [[ $(<"$root/$ready_marker") == "$distribution" ]]; then
 	mount_api
 	exit 0
@@ -121,7 +125,7 @@ cleanup_on_error()
 trap cleanup_on_error EXIT HUP INT TERM
 
 case $distribution in
-	archlinuxarm)
+	archlinuxarm|omarchy)
 		command -v curl >/dev/null 2>&1 || fail "missing host tool: curl"
 		mkdir -p "$(dirname -- "$arch_archive")"
 		if [[ ! -f $arch_archive ]]; then
@@ -143,9 +147,15 @@ case $distribution in
 				"$arch_archive" -C "$root"
 		fi
 		mkdir -p "$root/etc/pacman.d"
-		printf 'Server = %s\n' \
-			"${PACMAN_SERVER:-$arch_mirror/\$arch/\$repo}" \
-			> "$root/etc/pacman.d/mirrorlist"
+		if [[ $distribution == omarchy ]]; then
+			printf 'Server = %s\n' \
+				"${OMARCHY_PACMAN_SERVER:-$omarchy_arm_mirror/\$arch/\$repo}" \
+				> "$root/etc/pacman.d/mirrorlist"
+		else
+			printf 'Server = %s\n' \
+				"${PACMAN_SERVER:-$arch_mirror/\$arch/\$repo}" \
+				> "$root/etc/pacman.d/mirrorlist"
+		fi
 		if ! grep -q '^DisableSandboxFilesystem$' "$root/etc/pacman.conf"; then
 			if grep -q '^#DisableSandboxFilesystem$' "$root/etc/pacman.conf"; then
 				sed -i 's/^#DisableSandboxFilesystem$/DisableSandboxFilesystem/' \
@@ -167,7 +177,6 @@ case $distribution in
 			meson
 			ninja
 			cmake
-			extra-cmake-modules
 			pkgconf
 			libyaml
 			libevent
@@ -193,19 +202,24 @@ case $distribution in
 			python-ply
 			python-yaml
 			qt6-base
-			qt6-declarative
-			qt6-multimedia
-			qt6-sensors
-			qt6-svg
 			qt6-tools
 			mesa
-			kirigami
-			kcoreaddons
-			ki18n
-			kconfig
 			exiv2
 			linux-api-headers
 		)
+		if [[ $distribution == archlinuxarm ]]; then
+			packages+=(
+				extra-cmake-modules
+				qt6-declarative
+				qt6-multimedia
+				qt6-sensors
+				qt6-svg
+				kirigami
+				kcoreaddons
+				ki18n
+				kconfig
+			)
+		fi
 		chroot "$root" /usr/bin/env -i HOME=/root LANG=C PATH=/usr/bin \
 			pacman -Syu --disable-sandbox --noconfirm --needed "${packages[@]}"
 		;;

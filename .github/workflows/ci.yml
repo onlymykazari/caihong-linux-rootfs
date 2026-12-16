@@ -20,8 +20,9 @@ jobs:
           sh -n \
             packaging/linux-caihong/install-current-slot \
             packaging/linux-caihong/linux-caihong.install \
-            config/armada.env
-          python3 -m compileall -q scripts
+            config/armada.env \
+            config/omarchy.env
+          python3 -m compileall -q scripts rootfs/omarchy/usr/local/sbin/caihong-auto-brightness
           python3 tools/test-rootfs-camera-policy.py
           python3 tools/test-platform-payload.py
           python3 tools/test-platform-manifest.py
@@ -37,6 +38,7 @@ jobs:
           python3 tools/test-caihong-flashlight-panel.py
           python3 tools/test-install-caihong-modules.py
           python3 tools/test-install-caihong-vaapi-rootfs.py
+          python3 tools/test-omarchy-platform.py
           node --test tools/test-release-artifacts.mjs
           shellcheck -x \
             scripts/build-boot-v2.sh \
@@ -60,8 +62,10 @@ jobs:
             packaging/libssc/run-regression.sh \
             scripts/package-archlinuxarm-rootfs.sh \
             scripts/package-armada-rootfs.sh \
+            scripts/package-omarchy-rootfs.sh \
             scripts/verify-caihong-update-packages.sh \
             scripts/verify-armada-rootfs.sh \
+            scripts/verify-omarchy-rootfs.sh \
             packaging/linux-caihong/install-current-slot \
             packaging/caihong-platform/configure-platform \
             packaging/caihong-platform/switch-display-manager.sh \
@@ -72,10 +76,15 @@ jobs:
             rootfs/archlinuxarm/usr/local/libexec/caihong-adbd-serial \
             rootfs/archlinuxarm/usr/local/sbin/caihong-adbd-gadget \
             rootfs/archlinuxarm/usr/local/sbin/caihong-slot \
+            rootfs/archlinuxarm/usr/local/sbin/caihong-wifi-regdom \
+            rootfs/omarchy/usr/local/sbin/caihong-ensure-pacman-sandbox \
+            rootfs/omarchy/etc/omarchy/hooks/pre-refresh-pacman.d/10-caihong-landlock.sh \
+            rootfs/omarchy/usr/local/bin/caihong-control \
             scripts/ssc/install-rootfs.sh
           desktop-file-validate \
             rootfs/archlinuxarm/etc/xdg/autostart/caihong-flashlight-panel.desktop \
-            rootfs/archlinuxarm/usr/share/applications/caihong-switch-to-android.desktop
+            rootfs/archlinuxarm/usr/share/applications/caihong-switch-to-android.desktop \
+            rootfs/omarchy/usr/share/applications/caihong-control.desktop
       - name: Reject oversized repository objects
         run: |
           set -euo pipefail

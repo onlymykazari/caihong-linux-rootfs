@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Verify an assembled Caihong Omarchy 4 (aarch64) rootfs before packaging it.
+set -eu
+CDPATH=
+
+project_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
+target=${1:-}
+if [ -z "$target" ] || [ ! -d "$target" ]; then
+	echo "usage: $0 ROOTFS_DIR" >&2
+	exit 2
+fi
+target=$(cd -- "$target" && pwd)
+
+required_paths='etc/NetworkManager/conf.d/99-caihong-hardware-mac.conf
+etc/NetworkManager/conf.d/30-caihong-hotspot.conf
+etc/bluetooth/main.conf
+etc/locale.conf
+etc/caihong-autocharge.json
+etc/caihong-hotspot.conf
+etc/caihong-pen.json
+etc/caihong-wifi-regdom.conf
+etc/caihong-auto-brightness.conf
+etc/modules-load.d/caihong.conf
+etc/sudoers.d/10-alarm
+etc/omarchy/caihong/monitors.lua
+etc/omarchy/caihong/input.lua
+etc/omarchy/hooks/pre-refresh-pacman.d/10-caihong-landlock.sh
+etc/systemd/system/caihong-grow-rootfs.service
+etc/systemd/system/caihong-autocharge.service
+etc/systemd/system/caihong-auto-brightness.service
+etc/systemd/system/caihong-bluetooth-autostart.service
+etc/systemd/system/caihong-hardware-mac.service
+etc/systemd/system/caihong-hotspot.service
+etc/systemd/system/caihong-keyboard.service
+etc/systemd/system/caihong-mark-boot-successful.service
+etc/systemd/system/caihong-pacman-sandbox.service
+etc/systemd/system/caihong-wifi-regdom.service
+etc/systemd/system/caihong-pen-autoconnect.service
+etc/systemd/system/caihong-pen-autoconnect.timer
+etc/systemd/system/caihong-pen-charge.service
+etc/systemd/system/caihong-pen-charge.timer
+etc/systemd/system/caihong-pen-pair.service
+etc/systemd/system/caihong-pen-pair.timer
+etc/systemd/system/multi-user.target.wants/NetworkManager.service
+etc/systemd/system/multi-user.target.wants/caihong-bluetooth-autostart.service
+etc/systemd/system/multi-user.target.wants/caihong-hardware-mac.service
+etc/systemd/system/multi-user.target.wants/caihong-adbd.service
+etc/systemd/system/multi-user.target.wants/caihong-mark-boot-successful.service
+etc/systemd/system/multi-user.target.wants/caihong-ssc.service
+etc/systemd/system/multi-user.target.wants/caihong-wifi-regdom.service
+etc/systemd/system/multi-user.target.wants/caihong-pacman-sandbox.service
+etc/systemd/system/multi-user.target.wants/caihong-auto-brightness.service
+etc/systemd/system/multi-user.target.wants/sshd.service
+etc/systemd/system/graphical.target.wants/greetd.service
+etc/systemd/system/timers.target.wants/caihong-pen-autoconnect.timer
+etc/systemd/system/timers.target.wants/caihong-pen-charge.timer
+etc/systemd/system/timers.target.wants/caihong-pen-pair.timer
+usr/local/libexec/caihong-nvram-mac
+usr/local/sbin/caihong-npu-info
+usr/local/sbin/caihong-bluetooth-autostart
+usr/local/sbin/caihong-hardware-mac
+usr/local/sbin/caihong-adbd-gadget
+usr/local/sbin/caihong-adbd-run
+usr/local/libexec/caihong-adbd-serial
+usr/local/sbin/caihong-hotspot
+usr/local/sbin/caihong-flashlight
+usr/local/sbin/caihong-mark-boot-successful
+usr/local/sbin/caihong-pen-autoconnect
+usr/local/sbin/caihong-pen-charge
+usr/local/sbin/caihong-pen-pair
+usr/local/sbin/caihong-slot
+usr/local/sbin/caihong-autocharge
+usr/local/sbin/caihong-wifi-regdom
+usr/local/sbin/caihong-ensure-pacman-sandbox
+usr/local/sbin/caihong-auto-brightness
+usr/local/sbin/qbootctl
+usr/local/bin/caihong-control
+usr/share/applications/caihong-control.desktop
+usr/share/applications/caihong-switch-to-android.desktop
+usr/lib/dri/qcom_drv_video.so
+usr/lib/dri/msm_drv_video.so
+usr/lib/libcamera.so.0.7
+usr/lib/gstreamer-1.0/libgstlibcamera.so
+usr/lib/power-profiles-daemon
+usr/lib/libcdsprpc.so.1
+usr/lib/linux-caihong/boot-linux.img
+usr/lib/linux-caihong/boot-userdata.img
+usr/lib/linux-caihong/install-current-slot
+usr/lib/linux-caihong/kernel-release
+usr/lib/firmware/qcom/sm8650/Oneplus/caihong/vpu33_4v.mbn
+usr/lib/systemd/system/rtkit-daemon.service
+home/alarm/.config/hypr/monitors.lua
+home/alarm/.config/hypr/input.lua
+home/alarm/.config/omarchy/hooks/pre-refresh-pacman.d/10-caihong-landlock.sh'
+
+for relative in $required_paths; do
+	if [ ! -e "$target/$relative" ] && [ ! -L "$target/$relative" ]; then
+		echo "missing required Omarchy rootfs path: $relative" >&2
+		exit 1
+	fi
+done
+
+forbidden_paths='usr/bin/plasma-camera
+usr/bin/caihong-toolbox
+usr/local/sbin/caihong-fix-kwin-brightness
+usr/local/sbin/caihong-clean-pogo-kde
+usr/local/sbin/caihong-display-input
+usr/local/sbin/caihong-flashlight-panel
+etc/systemd/system/caihong-fix-kwin-brightness.service
+etc/systemd/system/caihong-clean-pogo-kde.service
+etc/systemd/system/display-manager.service'
+
+for relative in $forbidden_paths; do
+	if [ -e "$target/$relative" ] || [ -L "$target/$relative" ]; then
+		echo "unexpected KDE/display-manager remnant in Omarchy rootfs: $relative" >&2
+		exit 1
+	fi
+done
+
+grep -qx 'DisableSandboxFilesystem' "$target/etc/pacman.conf" || {
+	echo "Omarchy pacman.conf is missing DisableSandboxFilesystem" >&2
+	exit 1
+}
+grep -qx '\[omarchy\]' "$target/etc/pacman.conf" || {
+	echo "Omarchy pacman.conf is missing [omarchy] repository" >&2
+	exit 1
+}
+
+if command -v chroot >/dev/null 2>&1 &&
+	{ [ "$(uname -m)" = aarch64 ] || [ "$(uname -m)" = arm64 ]; }; then
+	for pkg in omarchy omarchy-settings hyprland quickshell greetd \
+		caihong-platform-omarchy linux-caihong rtkit wireless-regdb; do
+		chroot "$target" pacman -Qq "$pkg" >/dev/null || {
+			echo "required Omarchy package missing from pacman DB: $pkg" >&2
+			exit 1
+		}
+	done
+	for forbidden_pkg in linux-aarch64 plasma-login-manager sddm \
+		omarchy-power-profiles-daemon omarchy-boot-secure; do
+		if chroot "$target" pacman -Qq "$forbidden_pkg" >/dev/null 2>&1; then
+			echo "forbidden package present in Omarchy rootfs: $forbidden_pkg" >&2
+			exit 1
+		fi
+	done
+fi
+
+(
+	cd "$project_dir/firmware"
+	awk '$2 != "./regulatory.db" && $2 != "./regulatory.db.p7s"' SHA256SUMS |
+	while read -r expected file; do
+		clean=${file#./}
+		actual=$(sha256sum "$target/usr/lib/firmware/$clean" | awk '{ print $1 }')
+		if [ "$actual" != "$expected" ]; then
+			echo "firmware checksum mismatch in Omarchy rootfs: $clean" >&2
+			exit 1
+		fi
+	done
+)
+
+echo "verified Caihong Omarchy rootfs: $target"

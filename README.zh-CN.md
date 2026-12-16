@@ -61,6 +61,12 @@ root=PARTLABEL=linux rootfstype=ext4 rootwait rw
 - `caihong-platform-<version>-1.aarch64.rpm`：Armada 原生平台 RPM，包含同样的
   基础硬件组件、Caihong Toolbox 和 NPU，按 Fedora 的 `lib64` 布局构建。
   不再单独交付 NPU 压缩包。
+- `caihong-platform-omarchy-<version>-1-aarch64.pkg.tar.zst`：Omarchy 4（AArch64）
+  专用原生平台包，移除 KDE/Plasma 依赖与 KWin 专属脚本，保留全部 Caihong 硬件底座，
+  并替换 `omarchy-power-profiles-daemon` 以继续提供 SM8650 的 `qcom_cpufreq` 驱动。
+- `caihong-omarchy-rootfs-<kernel-release>.ext4.sparse.img.zst`：基于 Omarchy 4
+  （Hyprland + Quickshell + `greetd`）与官方 AArch64 镜像源（`arm-stable-mirror.omarchy.org`
+  / `pkgs.omarchy.org/stable/aarch64`）构建的可直刷 ext4 sparse rootfs 镜像。
 
 两种平台包都声明音频、传感器、Qt 图形界面及 PipeWire 相机插件的运行依赖，
 由 pacman／DNF 安装；设备固件、前后摄全分辨率与合并像素模式的 BPS 表、
@@ -265,6 +271,9 @@ root 权限。
 | `caihong-nvram-mac` | 位于 `/usr/local/libexec` 的内部读取器，由 `caihong-hardware-mac` 调用。 |
 | `caihong-switch-to-android.desktop` | Plasma 应用菜单中的“切换到 Android”入口，通过 polkit 执行 `caihong-slot android --reboot`。 |
 | `caihong-toolbox` | 从应用菜单打开 Caihong 图形设置工具。硬件修改经其 D-Bus/Polkit 后台执行；后台不启用为开机服务。 |
+| `caihong-wifi-regdom` | 开机联网前按 `/etc/caihong-wifi-regdom.conf`（默认 `CN`）设置 `iw reg set`，解决 `ath12k` BDF 缺失国家码导致的 5 GHz 被动扫描问题。 |
+| `caihong-control` | （仅 Omarchy 镜像）基于 `gum` 的终端/启动器硬件控制菜单，整合电池阈值/停充、自动亮度、手电筒、热点、键盘模式、NPU 状态与切回 Android。 |
+| `caihong-auto-brightness` | （仅 Omarchy 镜像）基于原厂 11 点 lux-亮度曲线的轻量自动亮度守护进程，手动调光后自动暂停 5 分钟避免抢控制权。 |
 
 首次登录后，Plasma 面板会添加一个**手电筒**小程序，包含后置手电筒开关和亮度
 滑块。该小程序安装在系统目录中，因此也可以在**添加部件**中找到。每个用户只会
@@ -406,6 +415,16 @@ sudo -E env CHROOT_TOOL=chroot MODULE_TREE="$PWD/modules-current" \
   OUTPUT_FORMAT=ext4 SPARSE_IMAGE=1 \
   scripts/package-archlinuxarm-rootfs.sh \
   "release/caihong-rootfs-$(cat release/KERNEL_RELEASE).ext4.sparse.img"
+```
+
+构建 Omarchy 4（AArch64）平台包与 rootfs 镜像：
+
+```sh
+sudo -E env DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
+sudo -E env CHROOT_TOOL=chroot MODULE_TREE="$PWD/modules-current" \
+  OUTPUT_FORMAT=ext4 SPARSE_IMAGE=1 \
+  scripts/package-omarchy-rootfs.sh \
+  "release/caihong-omarchy-rootfs-$(cat release/KERNEL_RELEASE).ext4.sparse.img"
 ```
 
 GitHub Actions 使用原生 AArch64 构建，并在不同运行之间保存 ccache。每个

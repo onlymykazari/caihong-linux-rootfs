@@ -18,6 +18,7 @@ class ReleasePackageTests(unittest.TestCase):
             root = Path(temporary)
             for distribution, suffix, manager in (
                 ('archlinuxarm', '-aarch64.pkg.tar.zst', 'pacman'),
+                ('omarchy', '-aarch64.pkg.tar.zst', 'pacman'),
                 ('armada', '-1.aarch64.rpm', 'dnf'),
             ):
                 with self.subTest(distribution=distribution):

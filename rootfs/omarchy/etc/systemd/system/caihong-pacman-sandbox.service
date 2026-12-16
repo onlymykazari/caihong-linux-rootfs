@@ -1,0 +1,10 @@
+[Unit]
+Description=Ensure pacman filesystem sandbox matches Caihong kernel Landlock support
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/caihong-ensure-pacman-sandbox
+
+[Install]
+WantedBy=multi-user.target

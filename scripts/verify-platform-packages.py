@@ -9,18 +9,40 @@ from platform_runtime import RUNTIME_PACKAGES
 PROJECT = Path(__file__).resolve().parents[1]
 
 
+OMARCHY_EXCLUDED_PATHS = (
+    'etc/systemd/system/caihong-clean-pogo-kde.service',
+    'etc/systemd/system/caihong-fix-kwin-brightness.service',
+    'etc/systemd/user/caihong-display-input.service',
+    'etc/xdg/autostart/caihong-display-input.desktop',
+    'etc/xdg/autostart/caihong-flashlight-panel.desktop',
+    'etc/xdg/bluedevilglobalrc',
+    'usr/local/sbin/caihong-clean-pogo-kde',
+    'usr/local/sbin/caihong-display-input',
+    'usr/local/sbin/caihong-fix-kwin-brightness',
+    'usr/local/sbin/caihong-flashlight-panel',
+)
+
+
 def source_paths(project, distribution):
     required = set()
     overlays = [project / 'rootfs/archlinuxarm']
     if distribution == 'armada':
         overlays.append(project / 'rootfs/armada')
+    elif distribution == 'omarchy':
+        overlays.append(project / 'rootfs/omarchy')
     ucm = 'usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf'
     for overlay in overlays:
+        if not overlay.is_dir():
+            continue
         for path in overlay.rglob('*'):
             if not path.is_file() and not path.is_symlink():
                 continue
             relative = path.relative_to(overlay).as_posix()
             if distribution == 'armada' and relative == 'etc/sudoers.d/10-alarm':
+                continue
+            if distribution == 'omarchy' and (
+                relative in OMARCHY_EXCLUDED_PATHS or relative.startswith('usr/share/plasma/')
+            ):
                 continue
             if relative.startswith('etc/') or relative == ucm:
                 relative = 'usr/share/caihong-platform/defaults/' + relative
@@ -38,7 +60,7 @@ def source_paths(project, distribution):
 
 
 def verify_dependencies(metadata, distribution):
-    if distribution == 'archlinuxarm':
+    if distribution in ('archlinuxarm', 'omarchy'):
         dependencies = {line.removeprefix('depend = ').split()[0]
                         for line in metadata.splitlines() if line.startswith('depend = ')}
     else:
@@ -72,12 +94,18 @@ def verify(release, distribution, libdir, suffix):
         raise ValueError(f'incorrect NPU layout in {package.name}')
     listing = {path.removeprefix('./').rstrip('/')
                for path in read_archive(package, '-tf').splitlines()}
-    if distribution == 'archlinuxarm':
+    if distribution in ('archlinuxarm', 'omarchy'):
+        expected_pkgname = 'caihong-platform-omarchy' if distribution == 'omarchy' else 'caihong-platform'
         metadata = subprocess.check_output(['bsdtar', '-xOf', str(package), '.PKGINFO'], text=True)
-        if 'pkgname = caihong-platform\n' not in metadata or 'arch = aarch64\n' not in metadata:
+        if f'pkgname = {expected_pkgname}\n' not in metadata or 'arch = aarch64\n' not in metadata:
             raise ValueError('invalid pacman platform metadata')
         if not {'.INSTALL', '.MTREE'} <= listing:
             raise ValueError('missing native pacman install hooks')
+        if distribution == 'omarchy':
+            if 'conflict = sddm\n' in metadata:
+                raise ValueError('omarchy platform package must not conflict with sddm')
+            if 'provides = omarchy-power-profiles-daemon=0.30\n' not in metadata:
+                raise ValueError('omarchy platform package must provide omarchy-power-profiles-daemon')
         verify_dependencies(metadata, distribution)
     else:
         metadata = subprocess.check_output(['rpm', '-qp', '--queryformat', '%{NAME} %{ARCH}', str(package)], text=True)
@@ -91,22 +119,11 @@ def verify(release, distribution, libdir, suffix):
         'usr/share/caihong-platform/distribution',
         'usr/share/caihong-platform/directory-modes',
         'usr/share/caihong-npu/VERSION',
-        'usr/share/caihong/toolbox-build-info',
         'usr/share/caihong/ssc-build-info',
         'usr/share/licenses/caihong-ssc/LICENSE.libssc',
         'usr/share/caihong/libcamera-build-info',
-        'usr/share/caihong/plasma-camera-build-info',
         'usr/share/caihong-ssc/root/sensors/sns_reg.conf',
-        'usr/bin/cam', 'usr/bin/qcam', 'usr/bin/plasma-camera',
-        'usr/bin/caihong-toolbox',
-        'usr/lib/caihong-toolbox/caihong-toolbox-service',
-        'usr/lib/caihong-toolbox/caihong_toolbox/gui.py',
-        'usr/lib/systemd/system/caihong-toolbox.service',
-        'usr/share/dbus-1/system-services/org.caihong.Toolbox1.service',
-        'usr/share/dbus-1/system.d/org.caihong.Toolbox1.conf',
-        'usr/share/polkit-1/actions/org.caihong.toolbox.policy',
-        'usr/share/applications/caihong-toolbox.desktop',
-        'usr/share/icons/hicolor/scalable/apps/caihong-toolbox.svg',
+        'usr/bin/cam', 'usr/bin/qcam',
         'usr/lib/firmware/qcom/sm8650/bps-striping-bggr10-nv12-640x480.bin',
         'usr/lib/firmware/qcom/sm8650/bps-striping-bggr10-nv12-1632x1224.bin',
         'usr/lib/firmware/qcom/sm8650/bps-striping-bggr10-nv12-2104x1560.bin',
@@ -144,6 +161,21 @@ def verify(release, distribution, libdir, suffix):
         'usr/share/doc/caihong-npu/SOURCE.md',
         'usr/lib/udev/rules.d/99-caihong-fastrpc.rules',
     }
+    if distribution != 'omarchy':
+        required.update((
+            'usr/share/caihong/toolbox-build-info',
+            'usr/share/caihong/plasma-camera-build-info',
+            'usr/bin/plasma-camera',
+            'usr/bin/caihong-toolbox',
+            'usr/lib/caihong-toolbox/caihong-toolbox-service',
+            'usr/lib/caihong-toolbox/caihong_toolbox/gui.py',
+            'usr/lib/systemd/system/caihong-toolbox.service',
+            'usr/share/dbus-1/system-services/org.caihong.Toolbox1.service',
+            'usr/share/dbus-1/system.d/org.caihong.Toolbox1.conf',
+            'usr/share/polkit-1/actions/org.caihong.toolbox.policy',
+            'usr/share/applications/caihong-toolbox.desktop',
+            'usr/share/icons/hicolor/scalable/apps/caihong-toolbox.svg',
+        ))
     for name in ('fastrpc_shell_unsigned_3', 'libcalculator_skel.so',
                  'libQnnHtpV75Skel.so', 'libc++.so.1', 'libc++abi.so.1'):
         required.update((f'usr/share/caihong-npu/dsp/v75/{name}', f'usr/lib/dsp/{name}'))
@@ -155,6 +187,18 @@ def verify(release, distribution, libdir, suffix):
         raise ValueError(f'{package.name} is missing: {sorted(missing)}')
     if 'usr/libexec/caihong-platform/install-caihong-platform' in listing:
         raise ValueError('obsolete tar installer is still packaged')
+    if distribution == 'omarchy':
+        forbidden = {
+            'usr/bin/plasma-camera',
+            'usr/bin/caihong-toolbox',
+            'usr/local/sbin/caihong-fix-kwin-brightness',
+            'usr/local/sbin/caihong-clean-pogo-kde',
+            'usr/local/sbin/caihong-display-input',
+            'usr/local/sbin/caihong-flashlight-panel',
+        }
+        present = forbidden & listing
+        if present:
+            raise ValueError(f'{package.name} contains KDE-only paths: {sorted(present)}')
     print(f'verified native {distribution} platform package: {package.name} ({len(required)} required paths)')
 
 
@@ -164,6 +208,8 @@ def main():
     arguments = parser.parse_args()
     verify(arguments.release, 'archlinuxarm', 'lib', '-aarch64.pkg.tar.zst')
     verify(arguments.release, 'armada', 'lib64', '-1.aarch64.rpm')
+    if (arguments.release / 'CAIHONG_PLATFORM_PACKAGE_OMARCHY').is_file():
+        verify(arguments.release, 'omarchy', 'lib', '-aarch64.pkg.tar.zst')
 
 
 if __name__ == '__main__':

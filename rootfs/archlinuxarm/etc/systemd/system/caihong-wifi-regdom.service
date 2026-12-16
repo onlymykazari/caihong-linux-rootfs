@@ -1,0 +1,11 @@
+[Unit]
+Description=Set Caihong Wi-Fi regulatory domain early for ath12k
+Wants=network-pre.target
+Before=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/caihong-wifi-regdom
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Caihong Hardware Control
+Comment=Manage OnePlus Pad Pro battery, keyboard, flashlight, hotspot, NPU and boot slot
+Exec=/usr/local/bin/caihong-control
+Icon=preferences-system
+Terminal=true
+Categories=Settings;System;
+Keywords=caihong;oneplus;battery;charge;flashlight;android;keyboard;

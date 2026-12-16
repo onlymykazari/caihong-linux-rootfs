@@ -10,9 +10,9 @@ version=${CAIHONG_PLATFORM_VERSION:-0.$(git -C "$project_dir" log -1 --format=%c
 kernel_release=${KERNEL_RELEASE:-}
 distribution=${DISTRIBUTION:-archlinuxarm}
 case $distribution in
-	archlinuxarm) libdir=${LIBDIR:-lib} ;;
+	archlinuxarm|omarchy) libdir=${LIBDIR:-lib} ;;
 	armada) libdir=${LIBDIR:-lib64} ;;
-	*) echo "DISTRIBUTION must be archlinuxarm or armada" >&2; exit 2 ;;
+	*) echo "DISTRIBUTION must be archlinuxarm, armada or omarchy" >&2; exit 2 ;;
 esac
 build_root=${CAIHONG_BUILD_ROOT:-"$project_dir/build/platform-build-root-$distribution"}
 
@@ -27,6 +27,7 @@ case $libdir in
 	*) echo "LIBDIR must be lib or lib64" >&2; exit 2 ;;
 esac
 if { [ "$distribution" = archlinuxarm ] && [ "$libdir" != lib ]; } ||
+	{ [ "$distribution" = omarchy ] && [ "$libdir" != lib ]; } ||
 	{ [ "$distribution" = armada ] && [ "$libdir" != lib64 ]; }; then
 	echo "incorrect library layout for $distribution: $libdir" >&2
 	exit 2
@@ -89,18 +90,39 @@ if [ "$distribution" = armada ]; then
 	# Armada has its own account layout and does not use the Arch alarm user.
 	rm -f -- "$stage/etc/sudoers.d/10-alarm"
 fi
+if [ "$distribution" = omarchy ]; then
+	cp -a "$project_dir/rootfs/omarchy/." "$stage/"
+	# Omarchy uses Hyprland + Quickshell + greetd; drop Plasma/KWin-only units and helpers.
+	rm -rf -- \
+		"$stage/etc/systemd/system/caihong-clean-pogo-kde.service" \
+		"$stage/etc/systemd/system/caihong-fix-kwin-brightness.service" \
+		"$stage/etc/systemd/user/caihong-display-input.service" \
+		"$stage/etc/xdg/autostart/caihong-display-input.desktop" \
+		"$stage/etc/xdg/autostart/caihong-flashlight-panel.desktop" \
+		"$stage/etc/xdg/bluedevilglobalrc" \
+		"$stage/usr/local/sbin/caihong-clean-pogo-kde" \
+		"$stage/usr/local/sbin/caihong-display-input" \
+		"$stage/usr/local/sbin/caihong-fix-kwin-brightness" \
+		"$stage/usr/local/sbin/caihong-flashlight-panel" \
+		"$stage/usr/share/plasma"
+fi
 
-if [ "$distribution" = archlinuxarm ] || [ "$distribution" = armada ]; then
+if [ "$distribution" = archlinuxarm ] || [ "$distribution" = armada ] ||
+	[ "$distribution" = omarchy ]; then
 	"$project_dir/scripts/caihong-build-root.sh" prepare \
 		"$build_root" "$distribution"
-	CAIHONG_BUILD_ROOT="$build_root" \
-	"$project_dir/scripts/install-caihong-toolbox-rootfs.sh" "$stage"
+	if [ "$distribution" != omarchy ]; then
+		CAIHONG_BUILD_ROOT="$build_root" \
+		"$project_dir/scripts/install-caihong-toolbox-rootfs.sh" "$stage"
+	fi
 	CAIHONG_BUILD_ROOT="$build_root" LIBDIR="$libdir" \
 	"$project_dir/scripts/install-caihong-vaapi-stage.sh" "$stage"
 	CAIHONG_BUILD_ROOT="$build_root" LIBCAMERA_LIBDIR="$libdir" \
 	"$project_dir/scripts/install-caihong-libcamera-stage.sh" "$stage"
-	CAIHONG_BUILD_ROOT="$build_root" \
-	"$project_dir/scripts/install-caihong-plasma-camera-stage.sh" "$stage"
+	if [ "$distribution" != omarchy ]; then
+		CAIHONG_BUILD_ROOT="$build_root" \
+		"$project_dir/scripts/install-caihong-plasma-camera-stage.sh" "$stage"
+	fi
 	CAIHONG_BUILD_ROOT="$build_root" \
 	"$project_dir/scripts/install-caihong-qbootctl-stage.sh" "$stage"
 	CAIHONG_BUILD_ROOT="$build_root" \
