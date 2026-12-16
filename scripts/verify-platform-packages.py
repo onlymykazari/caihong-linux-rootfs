@@ -205,10 +205,20 @@ def verify(release, distribution, libdir, suffix):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('release', type=Path)
+    parser.add_argument(
+        '--distribution',
+        choices=('all', 'archlinuxarm', 'armada', 'omarchy'),
+        default='all',
+    )
     arguments = parser.parse_args()
-    verify(arguments.release, 'archlinuxarm', 'lib', '-aarch64.pkg.tar.zst')
-    verify(arguments.release, 'armada', 'lib64', '-1.aarch64.rpm')
-    if (arguments.release / 'CAIHONG_PLATFORM_PACKAGE_OMARCHY').is_file():
+    if arguments.distribution in ('all', 'archlinuxarm'):
+        verify(arguments.release, 'archlinuxarm', 'lib', '-aarch64.pkg.tar.zst')
+    if arguments.distribution in ('all', 'armada'):
+        verify(arguments.release, 'armada', 'lib64', '-1.aarch64.rpm')
+    if arguments.distribution == 'omarchy' or (
+        arguments.distribution == 'all'
+        and (arguments.release / 'CAIHONG_PLATFORM_PACKAGE_OMARCHY').is_file()
+    ):
         verify(arguments.release, 'omarchy', 'lib', '-aarch64.pkg.tar.zst')
 
 

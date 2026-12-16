@@ -15,6 +15,16 @@ on:
         required: true
         type: boolean
         default: false
+      distributions:
+        description: Distributions to build
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - omarchy
+          - archlinuxarm
+          - armada
 
 permissions:
   contents: write
@@ -34,6 +44,7 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
     outputs:
       kernel_release: ${{ steps.build-kernel.outputs.kernel_release }}
+      distributions_json: ${{ steps.build-kernel.outputs.distributions_json }}
     steps:
       - uses: actions/checkout@v4
 
@@ -77,23 +88,39 @@ jobs:
 
       - name: Build direct-root kernel and update payload
         id: build-kernel
+        env:
+          SELECTED_DISTRIBUTIONS: ${{ inputs.distributions || 'all' }}
         run: |
+          case "$SELECTED_DISTRIBUTIONS" in
+            all) distributions_json='["archlinuxarm","armada","omarchy"]' ;;
+            omarchy) distributions_json='["omarchy"]' ;;
+            archlinuxarm) distributions_json='["archlinuxarm"]' ;;
+            armada) distributions_json='["armada"]' ;;
+            *) echo "unsupported distributions selection: $SELECTED_DISTRIBUTIONS" >&2; exit 2 ;;
+          esac
           jobs=$(nproc)
           JOBS=$jobs ZSTD_THREADS=$jobs FORCE=1 \
             KERNEL_CC="ccache gcc" KERNEL_HOSTCC="ccache gcc" \
-          scripts/build-kernel-release.sh
+            scripts/build-kernel-release.sh
           scripts/build-linux-caihong-rpm.sh modules-current release
-          sudo -E env PATH="$PATH" \
-            DISTRIBUTION=archlinuxarm scripts/build-caihong-platform-package.sh release
-          sudo -E env PATH="$PATH" \
-            DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
-          sudo -E env PATH="$PATH" \
-            DISTRIBUTION=armada LIBDIR=lib64 \
-            scripts/build-caihong-platform-package.sh release
+          if [[ $SELECTED_DISTRIBUTIONS == all || $SELECTED_DISTRIBUTIONS == archlinuxarm ]]; then
+            sudo -E env PATH="$PATH" \
+              DISTRIBUTION=archlinuxarm scripts/build-caihong-platform-package.sh release
+          fi
+          if [[ $SELECTED_DISTRIBUTIONS == all || $SELECTED_DISTRIBUTIONS == omarchy ]]; then
+            sudo -E env PATH="$PATH" \
+              DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
+          fi
+          if [[ $SELECTED_DISTRIBUTIONS == all || $SELECTED_DISTRIBUTIONS == armada ]]; then
+            sudo -E env PATH="$PATH" \
+              DISTRIBUTION=armada LIBDIR=lib64 \
+              scripts/build-caihong-platform-package.sh release
+          fi
           sudo chown -R "$USER:$USER" release
-          scripts/verify-caihong-update-packages.sh release
+          scripts/verify-caihong-update-packages.sh --distribution "$SELECTED_DISTRIBUTIONS" release
           kernel_release=$(cat release/KERNEL_RELEASE)
           printf 'kernel_release=%s\n' "$kernel_release" >> "$GITHUB_OUTPUT"
+          printf 'distributions_json=%s\n' "$distributions_json" >> "$GITHUB_OUTPUT"
 
       - name: Show compiler cache statistics
         if: always()
@@ -108,19 +135,27 @@ jobs:
       - name: Free kernel build space
         run: rm -rf .ccache linux build/linux
 
-      - name: Cache kernel and update payload
-        uses: actions/cache/save@v4
-        with:
-          key: caihong-build-inputs-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            release
-            build/dependencies.resolved.env
+      - name: Pack inter-job handoff archives
+        run: |
+          mkdir -p build/handoff
+          tar -cf build/handoff/build-inputs.tar release build/dependencies.resolved.env
+          tar --zstd -cf build/handoff/modules-current.tar.zst modules-current
 
-      - name: Cache matching module tree
-        uses: actions/cache/save@v4
+      - name: Upload kernel and update payload handoff
+        uses: actions/upload-artifact@v4
         with:
-          key: caihong-modules-${{ github.run_id }}-${{ github.run_attempt }}
-          path: modules-current
+          name: caihong-build-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/handoff/build-inputs.tar
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload matching module tree handoff
+        uses: actions/upload-artifact@v4
+        with:
+          name: caihong-modules-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/handoff/modules-current.tar.zst
+          compression-level: 0
+          retention-days: 1
 
   build-rootfs:
     name: Build ${{ matrix.distribution }} rootfs
@@ -130,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distribution: [archlinuxarm, armada, omarchy]
+        distribution: ${{ fromJSON(needs.build-kernel.outputs.distributions_json) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -172,24 +207,23 @@ jobs:
       - name: Resolve component branches
         run: scripts/checkout-dependencies.sh
 
-      - name: Restore build inputs
-        uses: actions/cache/restore@v4
+      - name: Download build inputs
+        uses: actions/download-artifact@v4
         with:
-          key: caihong-build-inputs-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            release
-            build/dependencies.resolved.env
-          fail-on-cache-miss: true
+          name: caihong-build-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/handoff
 
-      - name: Restore matching module tree
-        uses: actions/cache/restore@v4
+      - name: Download matching module tree
+        uses: actions/download-artifact@v4
         with:
-          key: caihong-modules-${{ github.run_id }}-${{ github.run_attempt }}
-          path: modules-current
-          fail-on-cache-miss: true
+          name: caihong-modules-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/handoff
 
-      - name: Restore build inputs
+      - name: Unpack build inputs
         run: |
+          tar -xf build/handoff/build-inputs.tar
+          tar --zstd -xf build/handoff/modules-current.tar.zst
+          rm -rf build/handoff
           sudo chown -R "$USER:$USER" release
           chmod -R u+rwX release
           kernel_release=$(cat release/KERNEL_RELEASE)
@@ -247,11 +281,13 @@ jobs:
             "release/caihong-omarchy-rootfs-$kernel_release.ext4.sparse.img"
           sudo chown -R "$USER:$USER" release build/omarchy-pacman-cache downloads
 
-      - name: Cache rootfs build
-        uses: actions/cache/save@v4
+      - name: Upload rootfs handoff
+        uses: actions/upload-artifact@v4
         with:
-          key: caihong-rootfs-${{ matrix.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: caihong-rootfs-${{ matrix.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: release/*rootfs-*.ext4.sparse.img
+          compression-level: 0
+          retention-days: 1
 
   publish:
     runs-on: ubuntu-24.04-arm
@@ -265,45 +301,45 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3 zstd
 
-      - name: Restore build inputs
-        uses: actions/cache/restore@v4
+      - name: Download build inputs
+        uses: actions/download-artifact@v4
         with:
-          key: caihong-build-inputs-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            release
-            build/dependencies.resolved.env
-          fail-on-cache-miss: true
+          name: caihong-build-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/handoff
 
-      - name: Restore release permissions
+      - name: Unpack build inputs
         run: |
+          tar -xf build/handoff/build-inputs.tar
+          rm -rf build/handoff
           sudo chown -R "$USER:$USER" release
           chmod -R u+rwX release
 
-      - name: Restore Arch rootfs
-        uses: actions/cache/restore@v4
+      - name: Download Arch rootfs
+        if: contains(needs.build-kernel.outputs.distributions_json, '"archlinuxarm"')
+        uses: actions/download-artifact@v4
         with:
-          key: caihong-rootfs-archlinuxarm-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release/*rootfs-*.ext4.sparse.img
-          fail-on-cache-miss: true
+          name: caihong-rootfs-archlinuxarm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release
 
-      - name: Restore Armada rootfs
-        uses: actions/cache/restore@v4
+      - name: Download Armada rootfs
+        if: contains(needs.build-kernel.outputs.distributions_json, '"armada"')
+        uses: actions/download-artifact@v4
         with:
-          key: caihong-rootfs-armada-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release/*rootfs-*.ext4.sparse.img
-          fail-on-cache-miss: true
+          name: caihong-rootfs-armada-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release
 
-      - name: Restore Omarchy rootfs
-        uses: actions/cache/restore@v4
+      - name: Download Omarchy rootfs
+        if: contains(needs.build-kernel.outputs.distributions_json, '"omarchy"')
+        uses: actions/download-artifact@v4
         with:
-          key: caihong-rootfs-omarchy-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release/*rootfs-*.ext4.sparse.img
-          fail-on-cache-miss: true
+          name: caihong-rootfs-omarchy-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release
 
       - name: Restore rootfs permissions
         run: chmod -R u+rwX release
 
       - name: Prepare Arch release assets
+        if: contains(needs.build-kernel.outputs.distributions_json, '"archlinuxarm"')
         run: |
           kernel_release=$(cat release/KERNEL_RELEASE)
           scripts/prepare-release-assets.py \
@@ -311,12 +347,13 @@ jobs:
             --distribution archlinuxarm \
             --rootfs "release/caihong-rootfs-$kernel_release.ext4.sparse.img" \
             --dependencies build/dependencies.resolved.env \
-            --assets release/assets \
+            --assets release/arch-assets \
             --notes release/ARCH_NOTES.md \
             --manifest release/arch-release-manifest.json \
             --checksums release/SHA256SUMS.arch
 
       - name: Prepare Armada release assets
+        if: contains(needs.build-kernel.outputs.distributions_json, '"armada"')
         run: |
           kernel_release=$(cat release/KERNEL_RELEASE)
           scripts/prepare-release-assets.py \
@@ -330,6 +367,7 @@ jobs:
             --checksums release/SHA256SUMS.armada
 
       - name: Prepare Omarchy release assets
+        if: contains(needs.build-kernel.outputs.distributions_json, '"omarchy"')
         run: |
           kernel_release=$(cat release/KERNEL_RELEASE)
           scripts/prepare-release-assets.py \
@@ -343,9 +381,14 @@ jobs:
             --checksums release/SHA256SUMS.omarchy
 
       - name: Assemble publishable release assets
+        env:
+          DISTRIBUTIONS_JSON: ${{ needs.build-kernel.outputs.distributions_json }}
         run: |
           set -euo pipefail
-          for extra_dir in release/armada-assets release/omarchy-assets; do
+          rm -rf release/assets
+          mkdir -p release/assets
+          for extra_dir in release/arch-assets release/armada-assets release/omarchy-assets; do
+            [[ -d $extra_dir ]] || continue
             for source in "$extra_dir"/*; do
               target=release/assets/${source##*/}
               if [[ -e $target ]]; then
@@ -375,14 +418,21 @@ jobs:
           platform_omarchy=(release/assets/caihong-platform-omarchy-*-aarch64.pkg.tar.zst)
           platform_rpm=(release/assets/caihong-platform-*-1.aarch64.rpm)
           (( ${#boot[@]} == 2 ))
-          (( ${#arch_rootfs[@]} >= 1 ))
-          (( ${#armada_rootfs[@]} >= 1 ))
-          (( ${#omarchy_rootfs[@]} >= 1 ))
-          (( ${#pacman[@]} == 1 ))
-          (( ${#rpm[@]} == 1 ))
-          (( ${#platform_pacman[@]} == 1 ))
-          (( ${#platform_omarchy[@]} == 1 ))
-          (( ${#platform_rpm[@]} == 1 ))
+          if [[ $DISTRIBUTIONS_JSON == *'"archlinuxarm"'* ]]; then
+            (( ${#arch_rootfs[@]} >= 1 ))
+            (( ${#pacman[@]} == 1 ))
+            (( ${#platform_pacman[@]} == 1 ))
+          fi
+          if [[ $DISTRIBUTIONS_JSON == *'"armada"'* ]]; then
+            (( ${#armada_rootfs[@]} >= 1 ))
+            (( ${#rpm[@]} == 1 ))
+            (( ${#platform_rpm[@]} == 1 ))
+          fi
+          if [[ $DISTRIBUTIONS_JSON == *'"omarchy"'* ]]; then
+            (( ${#omarchy_rootfs[@]} >= 1 ))
+            (( ${#pacman[@]} == 1 ))
+            (( ${#platform_omarchy[@]} == 1 ))
+          fi
           for asset in release/assets/*; do
             case ${asset##*/} in
               caihong-boot-*.img|\
@@ -400,14 +450,19 @@ jobs:
             esac
           done
 
-          {
-            printf '%s\n\n' '## Arch Linux ARM'
-            cat release/ARCH_NOTES.md
-            printf '\n%s\n\n' '## Omarchy'
-            cat release/OMARCHY_NOTES.md
-            printf '\n%s\n\n' '## Armada'
-            cat release/ARMADA_NOTES.md
-          } > release/RELEASE_NOTES.md
+          : > release/RELEASE_NOTES.md
+          if [[ -f release/ARCH_NOTES.md ]]; then
+            printf '%s\n\n' '## Arch Linux ARM' >> release/RELEASE_NOTES.md
+            cat release/ARCH_NOTES.md >> release/RELEASE_NOTES.md
+          fi
+          if [[ -f release/OMARCHY_NOTES.md ]]; then
+            printf '\n%s\n\n' '## Omarchy' >> release/RELEASE_NOTES.md
+            cat release/OMARCHY_NOTES.md >> release/RELEASE_NOTES.md
+          fi
+          if [[ -f release/ARMADA_NOTES.md ]]; then
+            printf '\n%s\n\n' '## Armada' >> release/RELEASE_NOTES.md
+            cat release/ARMADA_NOTES.md >> release/RELEASE_NOTES.md
+          fi
 
       - name: Install artifact uploader
         run: |
