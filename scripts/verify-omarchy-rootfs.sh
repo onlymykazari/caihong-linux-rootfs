@@ -140,8 +140,9 @@ grep -qx '\[omarchy\]' "$target/etc/pacman.conf" || {
 
 if command -v chroot >/dev/null 2>&1 &&
 	{ [ "$(uname -m)" = aarch64 ] || [ "$(uname -m)" = arm64 ]; }; then
-	for pkg in omarchy omarchy-settings hyprland quickshell greetd \
-		caihong-platform-omarchy linux-caihong rtkit wireless-regdb; do
+	for pkg in omarchy omarchy-settings hyprland quickshell greetd owe \
+		qt6-imageformats bluez-tools caihong-platform-omarchy \
+		linux-caihong rtkit wireless-regdb; do
 		chroot "$target" pacman -Qq "$pkg" >/dev/null || {
 			echo "required Omarchy package missing from pacman DB: $pkg" >&2
 			exit 1

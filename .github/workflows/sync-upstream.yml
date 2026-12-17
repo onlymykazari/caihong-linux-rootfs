@@ -1,0 +1,212 @@
+name: Sync upstream updates
+
+on:
+  schedule:
+    # Daily at 04:15 UTC (12:15 Asia/Shanghai).
+    - cron: '15 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: caihong-sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync-rootfs-upstream:
+    name: Sync Osilvfe/caihong-linux-rootfs
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM_REPO: Osilvfe/caihong-linux-rootfs
+      UPSTREAM_BRANCH: main
+      TARGET_BRANCH: main
+      SYNC_BRANCH: sync/upstream-main
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Check and sync upstream rootfs commits
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch upstream "${UPSTREAM_BRANCH}"
+
+          behind=$(git rev-list --count "HEAD..upstream/${UPSTREAM_BRANCH}")
+          if [[ "$behind" -eq 0 ]]; then
+            echo "Already up to date with ${UPSTREAM_REPO}@${UPSTREAM_BRANCH}."
+            exit 0
+          fi
+
+          upstream_sha=$(git rev-parse --short "upstream/${UPSTREAM_BRANCH}")
+          commits=$(git log --oneline -n 20 "HEAD..upstream/${UPSTREAM_BRANCH}")
+          echo "Found ${behind} new upstream commit(s) up to ${upstream_sha}."
+
+          git checkout -B "${SYNC_BRANCH}" "origin/${TARGET_BRANCH}"
+          if git merge --no-edit "upstream/${UPSTREAM_BRANCH}"; then
+            if git push --force-with-lease origin "${SYNC_BRANCH}"; then
+              pr_title="chore: sync upstream ${UPSTREAM_REPO}@${upstream_sha}"
+              pr_body=$(cat <<EOF
+          Automated upstream sync from \`${UPSTREAM_REPO}\` (\`${UPSTREAM_BRANCH}\`, ${behind} new commit(s), up to \`${upstream_sha}\`).
+
+          ### Upstream commits
+          \`\`\`
+          ${commits}
+          \`\`\`
+          EOF
+              )
+              existing_pr=$(gh pr list --head "${SYNC_BRANCH}" --base "${TARGET_BRANCH}" --state open --json number --jq '.[0].number // empty')
+              if [[ -n "$existing_pr" ]]; then
+                gh pr edit "$existing_pr" --title "$pr_title" --body "$pr_body"
+              else
+                gh pr create --base "${TARGET_BRANCH}" --head "${SYNC_BRANCH}" --title "$pr_title" --body "$pr_body"
+              fi
+              exit 0
+            fi
+            reason="Failed to push \`${SYNC_BRANCH}\` (likely because upstream modified \`.github/workflows/\`, which \`GITHUB_TOKEN\` cannot push)."
+          else
+            git merge --abort || true
+            reason="Automatic merge with \`upstream/${UPSTREAM_BRANCH}\` has conflicts and requires manual resolution."
+          fi
+
+          issue_title="[Upstream Sync] ${UPSTREAM_REPO} has ${behind} new commit(s)"
+          issue_body=$(cat <<EOF
+          ${reason}
+
+          - Upstream HEAD: \`${upstream_sha}\`
+          - Commits behind: ${behind}
+
+          ### Upstream commits
+          \`\`\`
+          ${commits}
+          \`\`\`
+
+          ### Local merge commands
+          \`\`\`bash
+          git fetch upstream ${UPSTREAM_BRANCH}
+          git merge upstream/${UPSTREAM_BRANCH}
+          \`\`\`
+          EOF
+          )
+          existing_issue=$(gh issue list --state open --search '"[Upstream Sync]" in:title' --json number --jq '.[0].number // empty')
+          if [[ -n "$existing_issue" ]]; then
+            gh issue edit "$existing_issue" --title "$issue_title" --body "$issue_body"
+          else
+            gh issue create --title "$issue_title" --body "$issue_body"
+          fi
+
+  sync-kernel-and-forks:
+    name: Check & sync upstream kernel and companion forks
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KERNEL_SYNC_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare kernel and companion forks with upstream
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source config/dependencies.env
+
+          check_repo() {
+            local name=$1
+            local upstream_owner=$2
+            local branch=$3
+            local compare_json behind ahead commits pr_note
+
+            compare_json=$(gh api "repos/${OWNER}/${name}/compare/${branch}...${upstream_owner}:${branch}" 2>/dev/null || true)
+            if [[ -z "$compare_json" ]]; then
+              echo "::warning::Could not compare ${OWNER}/${name}:${branch} with ${upstream_owner}/${name}:${branch}"
+              return 0
+            fi
+
+            behind=$(jq -r '.ahead_by' <<< "$compare_json")
+            ahead=$(jq -r '.behind_by' <<< "$compare_json")
+            echo "${name}@${branch}: upstream has ${behind} new commit(s) (fork is ${ahead} commit(s) ahead)"
+
+            if [[ "$behind" -eq 0 ]]; then
+              return 0
+            fi
+
+            commits=$(jq -r '.commits[:15][] | "\(.sha[0:12]) \(.commit.message | split("\n")[0])"' <<< "$compare_json")
+            pr_note="Open PR in browser: https://github.com/${OWNER}/${name}/compare/${branch}...${upstream_owner}:${name}:${branch}?expand=1"
+
+            # If a PAT secret (UPSTREAM_SYNC_TOKEN) is configured, auto-open a sync PR on the fork.
+            if [[ -n "${KERNEL_SYNC_TOKEN:-}" ]]; then
+              local sync_branch="sync/upstream-${branch}"
+              local workdir
+              workdir=$(mktemp -d)
+              git clone --depth=200 --branch "${branch}" \
+                "https://x-access-token:${KERNEL_SYNC_TOKEN}@github.com/${OWNER}/${name}.git" "$workdir"
+              (
+                cd "$workdir"
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git remote add upstream "https://github.com/${upstream_owner}/${name}.git"
+                git fetch --depth=200 upstream "${branch}"
+                git checkout -B "${sync_branch}" "origin/${branch}"
+                if git merge --no-edit "upstream/${branch}"; then
+                  git push --force-with-lease origin "${sync_branch}"
+                  GH_TOKEN="${KERNEL_SYNC_TOKEN}" gh pr create \
+                    --repo "${OWNER}/${name}" \
+                    --base "${branch}" \
+                    --head "${sync_branch}" \
+                    --title "chore: sync upstream ${upstream_owner}/${name}@${branch}" \
+                    --body "Automated upstream sync (${behind} new commit(s))." || true
+                  pr_note="Auto-created/updated sync PR from \`${sync_branch}\` on \`${OWNER}/${name}\`."
+                else
+                  git merge --abort || true
+                  pr_note="Auto-merge conflicted on \`${OWNER}/${name}\`. ${pr_note}"
+                fi
+              )
+              rm -rf "$workdir"
+            fi
+
+            cat >> /tmp/upstream-report.md <<EOF
+          ### \`${OWNER}/${name}\` (\`${branch}\`)
+          - Upstream (\`${upstream_owner}/${name}\`) has **${behind}** new commit(s); our fork is **${ahead}** commit(s) ahead.
+          - ${pr_note}
+
+          \`\`\`
+          ${commits}
+          \`\`\`
+
+          EOF
+          }
+
+          : > /tmp/upstream-report.md
+          check_repo linux Osilvfe "${LINUX_REF}"
+          check_repo libcamera Osilvfe "${LIBCAMERA_REF}"
+          check_repo plasma-camera Osilvfe "${PLASMA_CAMERA_REF}"
+          check_repo caihong-toolbox Osilvfe "${TOOLBOX_REF}"
+
+          if [[ ! -s /tmp/upstream-report.md ]]; then
+            echo "Kernel and all companion forks are up to date with upstream."
+            exit 0
+          fi
+
+          issue_title="[Upstream Forks] New upstream commits available"
+          issue_body=$(cat <<EOF
+          Automated daily check found new upstream commits in one or more tracked Caihong forks:
+
+          $(cat /tmp/upstream-report.md)
+          > Tip: To let this workflow open sync PRs automatically on \`${OWNER}/linux\` and other forks, add a repository secret named \`UPSTREAM_SYNC_TOKEN\` (PAT with \`repo\` scope).
+          EOF
+          )
+          existing_issue=$(gh issue list --state open --search '"[Upstream Forks]" in:title' --json number --jq '.[0].number // empty')
+          if [[ -n "$existing_issue" ]]; then
+            gh issue edit "$existing_issue" --title "$issue_title" --body "$issue_body"
+          else
+            gh issue create --title "$issue_title" --body "$issue_body"
+          fi

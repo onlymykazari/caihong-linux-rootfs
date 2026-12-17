@@ -114,6 +114,7 @@ packages=(
 	omarchy-nvim
 	omarchy-chromium-bin
 	omarchy-screensaver
+	owe
 	base-devel
 	bash-completion
 	git
@@ -170,7 +171,9 @@ packages=(
 	iproute2
 	wireless-regdb
 	bluez
+	bluez-tools
 	bluez-utils
+	udisks2
 	polkit
 	upower
 	rtkit
@@ -188,9 +191,15 @@ packages=(
 	qtengine
 	qt6-base
 	qt6-declarative
+	qt6-imageformats
 	qt6-multimedia
 	qt6-svg
 	qt6-wayland
+	gnome-themes-extra
+	imagemagick
+	expac
+	socat
+	xorg-xrandr
 	xdg-desktop-portal-gtk
 	xdg-desktop-portal-hyprland
 	xdg-terminal-exec
@@ -243,6 +252,7 @@ packages=(
 	noto-fonts-cjk-vf
 	noto-fonts-emoji
 	ttf-jetbrains-mono-nerd-basic
+	woff2-font-awesome
 )
 
 # Android boot v2 owns the kernel and DTB; caihong-platform-omarchy owns all
@@ -418,7 +428,7 @@ ALLOW_DIRECTORY=1 \
 	ARCHLINUXARM_MIRROR="$arch_bootstrap_mirror" \
 	PACMAN_SERVER="$omarchy_arm_mirror/\$arch/\$repo" \
 	ROOTFS_DISTRIBUTION_NAME="Omarchy AArch64" \
-	ROOT_SPEC=PARTLABEL=linux \
+	ROOT_SPEC=LABEL=linux \
 	ROOT_FSTYPE=ext4 \
 	MODULE_TREE="$module_tree" \
 	INSTALL_KERNEL_MODULES=0 \
