@@ -3,26 +3,56 @@
 # Copyright (c) 2026 Osilvfe <osilvfe@gmail.com>
 set -eu
 
-qbootctl=/usr/local/sbin/qbootctl
+qbootctl=${CAIHONG_QBOOTCTL:-/usr/local/sbin/qbootctl}
 
 usage()
 {
 	cat <<'EOF'
 Usage:
   caihong-slot status
-  caihong-slot android [--reboot]
+  caihong-slot android [--reboot] [--force]
   caihong-slot linux [--reboot]
-  caihong-slot a|b [--reboot]
+  caihong-slot a|b [--reboot] [--force]
 
 The semantic names are resolved from the slot running this Linux system:
   linux    current boot slot
   android  other boot slot
 
 Use a or b to select an explicit slot without applying that mapping.
+On single-system (PARTLABEL=userdata) installations, switching away from the
+running Linux slot is blocked unless --force is passed.
 
 Switching changes the slot selected for the next boot. It does not write a
 boot image or mark either slot successful.
 EOF
+}
+
+detect_root_partlabel()
+{
+	if [ -n "${CAIHONG_ROOT_PARTLABEL:-}" ]; then
+		printf '%s\n' "$CAIHONG_ROOT_PARTLABEL"
+		return 0
+	fi
+	label=$(findmnt -n -o PARTLABEL / 2>/dev/null || true)
+	if [ -z "$label" ]; then
+		source=$(findmnt -n -o SOURCE / 2>/dev/null || true)
+		if [ -n "$source" ]; then
+			label=$(blkid -s PARTLABEL -o value "$source" 2>/dev/null || true)
+		fi
+	fi
+	if [ -z "$label" ] && [ -r /proc/cmdline ]; then
+		while IFS= read -r token; do
+			case "$token" in
+				root=PARTLABEL=*) label=${token#root=PARTLABEL=} ;;
+			esac
+		done <<EOF
+$(tr ' ' '\n' < /proc/cmdline)
+EOF
+	fi
+	case "$label" in
+		linux|userdata) printf '%s\n' "$label" ;;
+		*) return 1 ;;
+	esac
 }
 
 current_slot()
@@ -50,31 +80,43 @@ if [ ! -x "$qbootctl" ]; then
 fi
 
 command=${1:-status}
-reboot_after=0
-running_slot=$(current_slot || true)
-
-case ${2:-} in
-	"") ;;
-	--reboot) reboot_after=1 ;;
-	*) usage >&2; exit 2 ;;
-esac
-
-if [ "$#" -gt 2 ]; then
-	usage >&2
-	exit 2
+if [ "$#" -gt 0 ]; then
+	shift
 fi
+reboot_after=0
+force_switch=0
+running_slot=$(current_slot || true)
+root_partlabel=$(detect_root_partlabel || true)
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--reboot) reboot_after=1 ;;
+		--force) force_switch=1 ;;
+		*) usage >&2; exit 2 ;;
+	esac
+	shift
+done
 
 case "$command" in
 	status)
-		if [ "$reboot_after" -ne 0 ]; then
+		if [ "$reboot_after" -ne 0 ] || [ "$force_switch" -ne 0 ]; then
 			usage >&2
 			exit 2
 		fi
-		case "$running_slot" in
-			a) echo "Detected mapping: _a=Caihong Linux, _b=Android" ;;
-			b) echo "Detected mapping: _b=Caihong Linux, _a=Android" ;;
-			*) echo "Detected mapping: unavailable; use explicit a or b" ;;
-		esac
+		if [ "$root_partlabel" = userdata ]; then
+			echo "Layout: single-system (PARTLABEL=userdata; Android slot switching disabled)"
+			case "$running_slot" in
+				a) echo "Detected mapping: _a=Caihong Linux (single-system)" ;;
+				b) echo "Detected mapping: _b=Caihong Linux (single-system)" ;;
+				*) echo "Detected mapping: unavailable; use explicit a or b" ;;
+			esac
+		else
+			case "$running_slot" in
+				a) echo "Detected mapping: _a=Caihong Linux, _b=Android" ;;
+				b) echo "Detected mapping: _b=Caihong Linux, _a=Android" ;;
+				*) echo "Detected mapping: unavailable; use explicit a or b" ;;
+			esac
+		fi
 		"$qbootctl" 2>/dev/null
 		exit 0
 		;;
@@ -120,6 +162,17 @@ case "$command" in
 		exit 2
 		;;
 esac
+
+if [ "$root_partlabel" = userdata ] && [ "$force_switch" -eq 0 ]; then
+	if [ "$command" = android ] || [ -z "$running_slot" ] || [ "$target" != "$running_slot" ]; then
+		cat >&2 <<'EOF'
+caihong-slot: refusing to switch away from the Linux slot on a single-system (PARTLABEL=userdata) installation.
+Booting the Android slot while Linux occupies userdata can fail to boot or trigger Android/Recovery to wipe userdata.
+Re-run with --force only if you intentionally restored Android and want to override this safety check.
+EOF
+		exit 1
+	fi
+fi
 
 "$qbootctl" -s "$target"
 sync

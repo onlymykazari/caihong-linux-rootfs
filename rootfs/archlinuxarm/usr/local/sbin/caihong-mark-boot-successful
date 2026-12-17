@@ -3,7 +3,61 @@
 # Copyright (c) 2026 Osilvfe <osilvfe@gmail.com>
 set -eu
 
-qbootctl=/usr/local/sbin/qbootctl
+qbootctl=${CAIHONG_QBOOTCTL:-/usr/local/sbin/qbootctl}
+slot_file=${CAIHONG_BOOT_SLOT_FILE:-/run/caihong/boot-slot}
+local_apps_dir=${CAIHONG_LOCAL_APPLICATIONS_DIR:-/usr/local/share/applications}
+
+detect_root_partlabel()
+{
+	if [ -n "${CAIHONG_ROOT_PARTLABEL:-}" ]; then
+		printf '%s\n' "$CAIHONG_ROOT_PARTLABEL"
+		return 0
+	fi
+	label=$(findmnt -n -o PARTLABEL / 2>/dev/null || true)
+	if [ -z "$label" ]; then
+		source=$(findmnt -n -o SOURCE / 2>/dev/null || true)
+		if [ -n "$source" ]; then
+			label=$(blkid -s PARTLABEL -o value "$source" 2>/dev/null || true)
+		fi
+	fi
+	if [ -z "$label" ] && [ -r /proc/cmdline ]; then
+		while IFS= read -r token; do
+			case "$token" in
+				root=PARTLABEL=*) label=${token#root=PARTLABEL=} ;;
+			esac
+		done <<EOF
+$(tr ' ' '\n' < /proc/cmdline)
+EOF
+	fi
+	case "$label" in
+		linux|userdata) printf '%s\n' "$label" ;;
+		*) return 1 ;;
+	esac
+}
+
+sync_android_launcher_visibility()
+{
+	override="$local_apps_dir/caihong-switch-to-android.desktop"
+	root_partlabel=$(detect_root_partlabel || true)
+	case "$root_partlabel" in
+		userdata)
+			install -d -m 0755 "$local_apps_dir"
+			tmp="$override.new.$$"
+			cat > "$tmp" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Switch to Android
+Hidden=true
+NoDisplay=true
+EOF
+			chmod 0644 "$tmp"
+			mv -f -- "$tmp" "$override"
+			;;
+		linux)
+			rm -f -- "$override"
+			;;
+	esac
+}
 
 if [ "$(id -u)" -ne 0 ]; then
 	echo "caihong-mark-boot-successful must be run as root" >&2
@@ -40,8 +94,7 @@ if [ -z "$slot" ]; then
 	exit 1
 fi
 
-install -d -m 0755 /run/caihong
-slot_file=/run/caihong/boot-slot
+install -d -m 0755 "$(dirname -- "$slot_file")"
 slot_file_new=$slot_file.new
 printf '%s\n' "$slot" > "$slot_file_new"
 chmod 0644 "$slot_file_new"
@@ -53,5 +106,7 @@ if ! "$qbootctl" -n "$slot" 2>/dev/null | grep -q 'is marked successful$'; then
 	echo "failed to verify successful marker for $current" >&2
 	exit 1
 fi
+
+sync_android_launcher_visibility
 
 echo "Verified $current as boot successful"

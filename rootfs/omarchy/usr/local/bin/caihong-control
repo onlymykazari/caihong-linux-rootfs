@@ -31,19 +31,43 @@ pause_key()
 	read -r _
 }
 
+is_single_system_userdata()
+{
+	local label=${CAIHONG_ROOT_PARTLABEL:-}
+	if [[ -z $label ]]; then
+		label=$(findmnt -n -o PARTLABEL / 2>/dev/null || true)
+	fi
+	if [[ -z $label && -r /proc/cmdline ]]; then
+		local -a tokens=()
+		local token
+		read -r -a tokens < /proc/cmdline || true
+		for token in "${tokens[@]}"; do
+			case "$token" in
+				root=PARTLABEL=*) label=${token#root=PARTLABEL=} ;;
+			esac
+		done
+	fi
+	[[ $label == userdata ]]
+}
+
 while true; do
-	action=$(choose "Caihong Hardware Control (OnePlus Pad Pro)" \
-		"Battery & Charge Status" \
-		"Set Charge Limit (75% - 80%)" \
-		"Toggle Charge Bypass" \
-		"Toggle Auto-Brightness Daemon" \
-		"Toggle Rear Flashlight" \
-		"Wi-Fi Hotspot Control" \
-		"Keyboard Status & Mode" \
-		"NPU Status" \
-		"Boot Slot Status" \
-		"Reboot to Android" \
-		"Exit") || break
+	menu_items=(
+		"Battery & Charge Status"
+		"Set Charge Limit (75% - 80%)"
+		"Toggle Charge Bypass"
+		"Toggle Auto-Brightness Daemon"
+		"Toggle Rear Flashlight"
+		"Wi-Fi Hotspot Control"
+		"Keyboard Status & Mode"
+		"NPU Status"
+		"Boot Slot Status"
+	)
+	if ! is_single_system_userdata; then
+		menu_items+=("Reboot to Android")
+	fi
+	menu_items+=("Exit")
+
+	action=$(choose "Caihong Hardware Control (OnePlus Pad Pro)" "${menu_items[@]}") || break
 
 	case "$action" in
 		"Battery & Charge Status")
