@@ -26,6 +26,8 @@ etc/sudoers.d/10-alarm
 etc/omarchy/caihong/monitors.lua
 etc/omarchy/caihong/input.lua
 etc/omarchy/hooks/pre-refresh-pacman.d/10-caihong-landlock.sh
+etc/environment.d/90-caihong-omarchy.conf
+etc/profile.d/caihong-omarchy.sh
 etc/systemd/system/caihong-grow-rootfs.service
 etc/systemd/system/caihong-autocharge.service
 etc/systemd/system/caihong-auto-brightness.service
