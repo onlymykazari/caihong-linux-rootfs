@@ -448,7 +448,6 @@ Architecture = aarch64
 CheckSpace
 ParallelDownloads = 5
 DownloadUser = alpm
-DisableSandboxFilesystem
 SigLevel = Required DatabaseOptional
 LocalFileSigLevel = Optional
 
@@ -720,10 +719,6 @@ if ! "$chroot_tool" "$rootfs" "${chroot_env[@]}" \
 fi
 rm -f -- "$rootfs/tmp/linux-caihong.pkg.tar.zst"
 rm -rf -- "$rootfs/tmp/caihong-packages"
-
-# Guarantee DisableSandboxFilesystem survives any Omarchy pacman config update.
-CAIHONG_PACMAN_CONF="$rootfs/etc/pacman.conf" \
-	"$rootfs/usr/local/sbin/caihong-ensure-pacman-sandbox" --force
 
 rm -f -- "$rootfs/usr/bin/qemu-aarch64-static"
 rm -f -- "$rootfs/etc/resolv.conf"

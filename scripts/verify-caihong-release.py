@@ -29,6 +29,9 @@ REQUIRED_CONFIGS = (
     "CONFIG_FW_LOADER_COMPRESS_XZ=y",
     "CONFIG_INPUT_JOYDEV=y",
     "CONFIG_INPUT_UINPUT=y",
+    "CONFIG_SECURITY=y",
+    "CONFIG_SECURITYFS=y",
+    "CONFIG_SECURITY_LANDLOCK=y",
 )
 REQUIRED_MODULES = (
     "oneplus_pogo",
@@ -167,7 +170,14 @@ def main() -> int:
     config_lines = set(config_data.decode("ascii").splitlines())
     missing = [item for item in REQUIRED_CONFIGS if item not in config_lines]
     if missing:
-        raise VerificationError("kernel lacks direct-root config: " + ", ".join(missing))
+        raise VerificationError("kernel lacks required config: " + ", ".join(missing))
+    lsm_entries: list[str] = []
+    for line in config_lines:
+        if line.startswith('CONFIG_LSM="') and line.endswith('"'):
+            lsm_entries = [entry.strip() for entry in line[len('CONFIG_LSM="'):-1].split(",")]
+            break
+    if "landlock" not in lsm_entries:
+        raise VerificationError("kernel CONFIG_LSM does not enable landlock")
 
     kernel_release, release_dir = one_module_release(args.module_tree)
     if kernel_release.encode("ascii") not in kernel:

@@ -49,6 +49,17 @@ for setting in \
 		exit 1
 	}
 done
+for setting in \
+	CONFIG_SECURITY=y CONFIG_SECURITYFS=y CONFIG_SECURITY_LANDLOCK=y; do
+	grep -qx "$setting" "$kernel_out/.config" || {
+		echo "kernel configuration missing security requirement: $setting" >&2
+		exit 1
+	}
+done
+if ! grep -Eq '^CONFIG_LSM="([^"]*,)?landlock(,[^"]*)?"$' "$kernel_out/.config"; then
+	echo "kernel configuration CONFIG_LSM does not enable landlock" >&2
+	exit 1
+fi
 
 make -C "$linux_dir" O="$kernel_out" ARCH=arm64 \
 	CROSS_COMPILE="$cross_compile" \

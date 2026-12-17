@@ -131,10 +131,10 @@ case "$dm_target" in
 		;;
 esac
 
-grep -qx 'DisableSandboxFilesystem' "$target/etc/pacman.conf" || {
-	echo "Omarchy pacman.conf is missing DisableSandboxFilesystem" >&2
+if grep -qx 'DisableSandboxFilesystem' "$target/etc/pacman.conf"; then
+	echo "Omarchy pacman.conf must not hardcode DisableSandboxFilesystem now that Landlock is enabled" >&2
 	exit 1
-}
+fi
 grep -qx '\[omarchy\]' "$target/etc/pacman.conf" || {
 	echo "Omarchy pacman.conf is missing [omarchy] repository" >&2
 	exit 1

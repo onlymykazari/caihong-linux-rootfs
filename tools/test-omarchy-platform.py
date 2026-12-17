@@ -57,7 +57,7 @@ class OmarchyHelperTests(unittest.TestCase):
         self.assertEqual(result2.returncode, 0, result2.stderr)
         self.assertEqual(conf.read_text().splitlines().count("DisableSandboxFilesystem"), 1)
 
-    def test_ensure_pacman_sandbox_noops_when_landlock_enabled_unless_forced(self):
+    def test_ensure_pacman_sandbox_strips_override_when_landlock_enabled_unless_forced(self):
         conf = self.work / "pacman.conf"
         conf.write_text("[options]\nArchitecture = aarch64\n")
         lsm = self.work / "lsm"
@@ -68,11 +68,94 @@ class OmarchyHelperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("DisableSandboxFilesystem", conf.read_text())
 
+        conf.write_text("[options]\nDisableSandboxFilesystem\nArchitecture = aarch64\n")
+        stripped = subprocess.run(["sh", str(PACMAN_SANDBOX)], env=env, text=True, capture_output=True)
+        self.assertEqual(stripped.returncode, 0, stripped.stderr)
+        self.assertEqual(conf.read_text(), "[options]\nArchitecture = aarch64\n")
+
         forced = subprocess.run(
             ["sh", str(PACMAN_SANDBOX), "--force"], env=env, text=True, capture_output=True
         )
         self.assertEqual(forced.returncode, 0, forced.stderr)
         self.assertIn("DisableSandboxFilesystem", conf.read_text())
+
+    def test_verify_caihong_release_enforces_landlock_and_lsm(self):
+        spec = importlib.util.spec_from_file_location(
+            "verify_caihong_release", str(PROJECT / "scripts/verify-caihong-release.py")
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        for req in ("CONFIG_SECURITY=y", "CONFIG_SECURITYFS=y", "CONFIG_SECURITY_LANDLOCK=y"):
+            self.assertIn(req, mod.REQUIRED_CONFIGS)
+
+        kernel = b"Linux version 7.3.0-caihong\0" + b"SQE_FW" + b"GMU_FW"
+        dtb = b"DTB_DATA"
+        page_size = 4096
+        cmdline = b"console=tty0 rw root=PARTLABEL=linux rootfstype=ext4 rootwait"
+        header = bytearray(page_size)
+        header[0:8] = b"ANDROID!"
+        import struct
+        struct.pack_into("<I", header, 8, len(kernel))
+        struct.pack_into("<I", header, 36, page_size)
+        struct.pack_into("<I", header, 40, 2)
+        struct.pack_into("<I", header, 1644, 1660)
+        struct.pack_into("<I", header, 1648, len(dtb))
+        header[64 : 64 + len(cmdline)] = cmdline
+
+        def pad(data: bytes) -> bytes:
+            rem = len(data) % page_size
+            return data + (b"\0" * (page_size - rem) if rem else b"")
+
+        boot_bytes = bytes(header) + pad(kernel) + pad(dtb)
+        boot_img = self.work / "boot.img"
+        boot_img.write_bytes(boot_bytes)
+        kernel_file = self.work / "Image"
+        kernel_file.write_bytes(kernel)
+        dtb_file = self.work / "board.dtb"
+        dtb_file.write_bytes(dtb)
+
+        fw_dir = self.work / "fw"
+        (fw_dir / "qcom").mkdir(parents=True)
+        (fw_dir / "qcom/gen70900_sqe.fw").write_bytes(b"SQE_FW")
+        (fw_dir / "qcom/gmu_gen70900.bin").write_bytes(b"GMU_FW")
+
+        mod_root = self.work / "mods/lib/modules/7.3.0-caihong"
+        mod_root.mkdir(parents=True)
+        for m in mod.REQUIRED_MODULES:
+            (mod_root / f"{m}.ko").write_bytes(b"vermagic=7.3.0-caihong")
+        (mod_root / "modules.builtin").write_text(
+            "".join(f"kernel/{m}.ko\n" for m in mod.REQUIRED_MODULES_OR_BUILTIN)
+        )
+
+        cfg_ok = self.work / "config.ok"
+        cfg_ok.write_text(
+            "\n".join(mod.REQUIRED_CONFIGS)
+            + '\nCONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,ipe,bpf"\n'
+        )
+        cfg_no_lsm = self.work / "config.nolsm"
+        cfg_no_lsm.write_text(
+            "\n".join(mod.REQUIRED_CONFIGS)
+            + '\nCONFIG_LSM="lockdown,yama,bpf"\n'
+        )
+
+        common = [
+            "python3",
+            str(PROJECT / "scripts/verify-caihong-release.py"),
+            str(boot_img),
+            "--kernel", str(kernel_file),
+            "--dtb", str(dtb_file),
+            "--module-tree", str(self.work / "mods"),
+            "--firmware-dir", str(fw_dir),
+            "--root-partlabel", "linux",
+            "--manifest", str(self.work / "manifest.json"),
+        ]
+        ok_res = subprocess.run(common + ["--config", str(cfg_ok)], text=True, capture_output=True)
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+
+        bad_res = subprocess.run(common + ["--config", str(cfg_no_lsm)], text=True, capture_output=True)
+        self.assertNotEqual(bad_res.returncode, 0)
+        self.assertIn("CONFIG_LSM", bad_res.stderr)
 
     def test_wifi_regdom_reads_config_and_rejects_invalid_values(self):
         bin_dir = self.work / "bin"
@@ -266,6 +349,7 @@ class OmarchyBuildInvariantTests(unittest.TestCase):
         for expected in (
             "caihong-platform-omarchy",
             "DisableSandboxFilesystem",
+            "must not hardcode DisableSandboxFilesystem",
             "greetd.service",
             "monitors.lua",
             "input.lua",
