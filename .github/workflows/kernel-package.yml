@@ -2,6 +2,16 @@ name: Build Caihong device update packages
 
 on:
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Build scope (kernel-only is fastest for kernel patches)
+        required: true
+        type: choice
+        default: kernel-only
+        options:
+          - kernel-only
+          - kernel-and-omarchy
+          - all
 
 permissions:
   contents: read
@@ -18,6 +28,7 @@ jobs:
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_COMPILERCHECK: content
       CCACHE_DIR: ${{ github.workspace }}/.ccache
+      BUILD_SCOPE: ${{ inputs.scope || 'kernel-only' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -31,7 +42,12 @@ jobs:
             python3 rpm rsync shellcheck skopeo umoci zstd
 
       - name: Resolve kernel and platform dependencies
-        run: scripts/checkout-dependencies.sh
+        run: |
+          if [[ "$BUILD_SCOPE" == "kernel-only" ]]; then
+            DEPENDENCY_SCOPE=kernel scripts/checkout-dependencies.sh
+          else
+            scripts/checkout-dependencies.sh
+          fi
 
       - name: Restore compiler cache
         uses: actions/cache/restore@v4
@@ -56,23 +72,40 @@ jobs:
             KERNEL_CC="ccache gcc" KERNEL_HOSTCC="ccache gcc" \
             scripts/build-kernel-release.sh
           scripts/build-linux-caihong-rpm.sh modules-current release
-          sudo -E env PATH="$PATH" \
-            DISTRIBUTION=archlinuxarm scripts/build-caihong-platform-package.sh release
-          sudo -E env PATH="$PATH" \
-            DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
-          sudo -E env PATH="$PATH" \
-            DISTRIBUTION=armada LIBDIR=lib64 \
-            scripts/build-caihong-platform-package.sh release
-          sudo chown -R "$USER:$USER" release
-          scripts/verify-caihong-update-packages.sh release
+
+          case "$BUILD_SCOPE" in
+            kernel-only)
+              bsdtar -xOf release/linux-caihong-*-aarch64.pkg.tar.zst .PKGINFO | grep -qx 'pkgname = linux-caihong'
+              ;;
+            kernel-and-omarchy)
+              sudo -E env PATH="$PATH" \
+                DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
+              sudo chown -R "$USER:$USER" release
+              scripts/verify-caihong-update-packages.sh --distribution omarchy release
+              ;;
+            all)
+              sudo -E env PATH="$PATH" \
+                DISTRIBUTION=archlinuxarm scripts/build-caihong-platform-package.sh release
+              sudo -E env PATH="$PATH" \
+                DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
+              sudo -E env PATH="$PATH" \
+                DISTRIBUTION=armada LIBDIR=lib64 \
+                scripts/build-caihong-platform-package.sh release
+              sudo chown -R "$USER:$USER" release
+              scripts/verify-caihong-update-packages.sh --distribution all release
+              ;;
+          esac
+
           (
             cd release
-            sha256sum \
-              linux-caihong-*-aarch64.pkg.tar.zst \
-              linux-caihong-*-1.aarch64.rpm \
-              caihong-platform-*-aarch64.pkg.tar.zst \
-              caihong-platform-*-1.aarch64.rpm \
-              > SHA256SUMS.device-update
+            shopt -s nullglob
+            files=(
+              linux-caihong-*-aarch64.pkg.tar.zst
+              linux-caihong-*-1.aarch64.rpm
+              caihong-platform-*-aarch64.pkg.tar.zst
+              caihong-platform-*-1.aarch64.rpm
+            )
+            sha256sum "${files[@]}" > SHA256SUMS.device-update
           )
 
       - name: Show compiler cache statistics
@@ -89,7 +122,7 @@ jobs:
       - name: Upload device update packages
         uses: actions/upload-artifact@v4
         with:
-          name: caihong-device-update-${{ github.run_id }}
+          name: caihong-device-update-${{ env.BUILD_SCOPE }}-${{ github.run_id }}
           path: |
             release/linux-caihong-*-aarch64.pkg.tar.zst
             release/linux-caihong-*-1.aarch64.rpm
