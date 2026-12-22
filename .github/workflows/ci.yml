@@ -58,6 +58,7 @@ jobs:
             scripts/install-caihong-qbootctl-stage.sh \
             scripts/install-caihong-utilities-stage.sh \
             scripts/install-caihong-ppd-stage.sh \
+            scripts/install-caihong-bluez-stage.sh \
             scripts/install-caihong-ssc-stage.sh \
             packaging/libssc/run-regression.sh \
             scripts/package-archlinuxarm-rootfs.sh \

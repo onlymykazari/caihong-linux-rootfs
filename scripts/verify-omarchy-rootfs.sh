@@ -32,6 +32,8 @@ etc/systemd/system/caihong-grow-rootfs.service
 etc/systemd/system/caihong-autocharge.service
 etc/systemd/system/caihong-auto-brightness.service
 etc/systemd/system/caihong-bluetooth-autostart.service
+usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf
+usr/libexec/caihong-platform/bluetoothd
 etc/systemd/system/caihong-hardware-mac.service
 etc/systemd/system/caihong-hotspot.service
 etc/systemd/system/caihong-keyboard.service

@@ -136,6 +136,8 @@ required_paths=(
 	etc/modules-load.d/armada-handheld.conf
 	etc/udev/rules.d/99-caihong-dma-heap.rules
 	etc/systemd/system/caihong-pen-charge.service
+	usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf
+	usr/libexec/caihong-platform/bluetoothd
 	etc/systemd/system/multi-user.target.wants/caihong-hardware-mac.service
 	etc/systemd/system/multi-user.target.wants/caihong-adbd.service
 	etc/systemd/system/multi-user.target.wants/caihong-mark-boot-successful.service

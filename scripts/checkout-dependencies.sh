@@ -78,6 +78,8 @@ if [ "$dependency_scope" = release ]; then
 	checkout POWER_PROFILES_DAEMON "$POWER_PROFILES_DAEMON_REF" \
 		"$project_dir/external/power-profiles-daemon" \
 		"$POWER_PROFILES_DAEMON_REPOSITORY"
+	checkout BLUEZ "$BLUEZ_REF" \
+		"$project_dir/external/bluez" "$BLUEZ_REPOSITORY"
 fi
 checkout MKBOOTIMG "$MKBOOTIMG_REF" \
 	"$project_dir/external/mkbootimg" "$MKBOOTIMG_REPOSITORY"

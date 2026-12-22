@@ -1,0 +1,392 @@
+hog: accept HID over GATT Report Maps longer than 512 bytes
+
+Backport of the BlueZ 5.88 regression fixes merged upstream on 2026-12-03:
+
+  0dcff0e5348b shared/gatt-client: Add bt_gatt_client_read_long_value_max_len
+  137a141a5732 main.conf: Add LongReportMap option to [Input]
+  3fd5e2572990 shared/hog: Add bt_hog_set_long_report_map
+  66df3faaa886 input/hog: Accept Report Map longer than 512 octets
+
+BlueZ 5.88 switched HID over GATT to shared/hog, whose long GATT reads are
+limited to BT_ATT_MAX_VALUE_LEN (512 octets). Peripherals such as the OnePlus
+Pad Pro / OPPO Pad 3 Pro Pogo keyboard expose a longer Report Map over BLE
+(about 563 bytes), so the descriptor arrives truncated at offset 511/512 and
+the kernel HID core rejects it with -EINVAL. No input device is created even
+though the keyboard connects.
+
+Accept Report Maps up to 4096 bytes via the LongReportMap option (enabled by
+default unless Testing is set), as other operating systems do.
+
+Upstream: https://github.com/bluez/bluez/issues/2814
+diff -ruN a/profiles/input/hog.c b/profiles/input/hog.c
+--- a/profiles/input/hog.c	2026-12-22 21:09:15.356272625 +0800
++++ b/profiles/input/hog.c	2026-12-22 21:09:15.358829217 +0800
+@@ -29,6 +29,7 @@
+ #include "bluetooth/uuid.h"
+ 
+ #include "src/log.h"
++#include "src/btd.h"
+ #include "src/adapter.h"
+ #include "src/device.h"
+ #include "src/profile.h"
+@@ -81,8 +82,11 @@
+ 							product, version);
+ 
+ 	dev->hog = bt_hog_new_default(name, vendor, product, version, type, db);
+-	if (dev->hog)
+-		bt_hog_set_debug(dev->hog, hog_debug, NULL, NULL);
++	if (!dev->hog)
++		return;
++
++	bt_hog_set_debug(dev->hog, hog_debug, NULL, NULL);
++	bt_hog_set_long_report_map(dev->hog, btd_opts.input.long_report_map);
+ }
+ 
+ static struct hog_device *hog_device_new(struct btd_device *device)
+diff -ruN a/src/btd.h b/src/btd.h
+--- a/src/btd.h	2026-12-22 21:09:15.370647180 +0800
++++ b/src/btd.h	2026-12-22 21:09:15.372752915 +0800
+@@ -126,6 +126,10 @@
+ 	bool		volume_category;
+ };
+ 
++struct btd_input_opts {
++	bool		long_report_map;
++};
++
+ struct btd_advmon_opts {
+ 	uint8_t		rssi_sampling_period;
+ };
+@@ -172,6 +176,7 @@
+ 
+ 	struct btd_avdtp_opts avdtp;
+ 	struct btd_avrcp_opts avrcp;
++	struct btd_input_opts input;
+ 
+ 	uint8_t		key_size;
+ 
+diff -ruN a/src/main.c b/src/main.c
+--- a/src/main.c	2026-12-22 21:09:15.385761045 +0800
++++ b/src/main.c	2026-12-22 21:09:15.388117470 +0800
+@@ -185,6 +185,11 @@
+ 	NULL
+ };
+ 
++static const char * const input_options[] = {
++	"LongReportMap",
++	NULL
++};
++
+ static const char *advmon_options[] = {
+ 	"RSSISamplingPeriod",
+ 	NULL
+@@ -202,6 +207,7 @@
+ 	{ "CSIS",	csip_options },
+ 	{ "AVDTP",	avdtp_options },
+ 	{ "AVRCP",	avrcp_options },
++	{ "Input",	input_options },
+ 	{ "ChannelSounding",	bcs_options },
+ 	{ "AdvMon",	advmon_options },
+ 	{ }
+@@ -1391,6 +1397,18 @@
+ 		&btd_opts.avrcp.volume_category);
+ }
+ 
++static void parse_input(GKeyFile *config)
++{
++	/* Cap the Report Map to 512 octets by default when testing, e.g.
++	 * for qualification.
++	 */
++	btd_opts.input.long_report_map = !btd_opts.testing;
++
++	if (config)
++		parse_config_bool(config, "Input", "LongReportMap",
++					&btd_opts.input.long_report_map);
++}
++
+ static void parse_advmon(GKeyFile *config)
+ {
+ 	parse_config_u8(config, "AdvMon", "RSSISamplingPeriod",
+@@ -1400,8 +1418,11 @@
+ 
+ static void parse_config(GKeyFile *config)
+ {
+-	if (!config)
++	if (!config) {
++		/* Apply the defaults depending on Testing, set with -T */
++		parse_input(NULL);
+ 		return;
++	}
+ 
+ 	check_config(config);
+ 
+@@ -1415,6 +1436,7 @@
+ 	parse_csis(config);
+ 	parse_avdtp(config);
+ 	parse_avrcp(config);
++	parse_input(config);
+ 	parse_le_cs_config(config);
+ 	parse_advmon(config);
+ }
+@@ -1466,6 +1488,8 @@
+ 	btd_opts.avrcp.volume_without_target = false;
+ 	btd_opts.avrcp.volume_category = true;
+ 
++	btd_opts.input.long_report_map = true;
++
+ 	btd_opts.advmon.rssi_sampling_period = 0xFF;
+ 	btd_opts.csis.encrypt = true;
+ 
+diff -ruN a/src/main.conf b/src/main.conf
+--- a/src/main.conf	2026-12-22 21:09:15.395451969 +0800
++++ b/src/main.conf	2026-12-22 21:09:15.399511870 +0800
+@@ -392,6 +392,13 @@
+ # notifications.
+ #VolumeCategory = true
+ 
++[Input]
++# Accept HID over GATT Report Maps longer than the 512 octets an attribute
++# value may have, as exposed by some non-compliant devices, which other
++# operating systems accept as well.
++# Defaults to true, or false when Testing is enabled.
++#LongReportMap = true
++
+ [Policy]
+ #
+ # The ReconnectUUIDs defines the set of remote services that should try
+diff -ruN a/src/shared/gatt-client.c b/src/shared/gatt-client.c
+--- a/src/shared/gatt-client.c	2026-12-22 21:09:15.296151402 +0800
++++ b/src/shared/gatt-client.c	2026-12-22 21:09:15.298257345 +0800
+@@ -3003,6 +3003,7 @@
+ 	int ref_count;
+ 	uint16_t value_handle;
+ 	uint16_t offset;
++	uint16_t max_len;
+ 	struct iovec iov;
+ 	bt_gatt_client_read_callback_t callback;
+ 	void *user_data;
+@@ -3026,8 +3027,8 @@
+ 	void *buf;
+ 
+ 	/* Truncate if the data would exceed maximum length */
+-	if (op->offset + len > BT_ATT_MAX_VALUE_LEN)
+-		len = BT_ATT_MAX_VALUE_LEN - op->offset;
++	if (op->offset + len > op->max_len)
++		len = op->max_len - op->offset;
+ 
+ 	buf = realloc(op->iov.iov_base, op->iov.iov_len + len);
+ 	if (!buf)
+@@ -3072,7 +3073,7 @@
+ 		goto done;
+ 	}
+ 
+-	if (op->offset >= BT_ATT_MAX_VALUE_LEN)
++	if (op->offset >= op->max_len)
+ 		goto success;
+ 
+ 	if (length >= bt_att_get_mtu(op->client->att) - 1) {
+@@ -3105,8 +3106,9 @@
+ 						op->iov.iov_len, op->user_data);
+ }
+ 
+-unsigned int bt_gatt_client_read_long_value(struct bt_gatt_client *client,
++static unsigned int read_long_value(struct bt_gatt_client *client,
+ 					uint16_t value_handle, uint16_t offset,
++					uint16_t max_len,
+ 					bt_gatt_client_read_callback_t callback,
+ 					void *user_data,
+ 					bt_gatt_client_destroy_func_t destroy)
+@@ -3120,6 +3122,12 @@
+ 	if (!client)
+ 		return 0;
+ 
++	/* Reading can't start beyond the maximum length of the value, the
++	 * length of the data appended to it would otherwise underflow.
++	 */
++	if (offset > max_len)
++		return 0;
++
+ 	op = new0(struct read_long_op, 1);
+ 
+ 	req = request_create(client);
+@@ -3131,6 +3139,7 @@
+ 	op->client = client;
+ 	op->value_handle = value_handle;
+ 	op->offset = offset;
++	op->max_len = max_len;
+ 	op->callback = callback;
+ 	op->user_data = user_data;
+ 	op->destroy = destroy;
+@@ -3174,6 +3183,35 @@
+ 	return req->id;
+ }
+ 
++unsigned int bt_gatt_client_read_long_value(struct bt_gatt_client *client,
++					uint16_t value_handle, uint16_t offset,
++					bt_gatt_client_read_callback_t callback,
++					void *user_data,
++					bt_gatt_client_destroy_func_t destroy)
++{
++	return read_long_value(client, value_handle, offset,
++					BT_ATT_MAX_VALUE_LEN, callback,
++					user_data, destroy);
++}
++
++/*
++ * Same as bt_gatt_client_read_long_value but allows the caller to accept
++ * values longer than the 512 octets permitted by the specification
++ * (Core v5.4, Vol 3, Part F, Section 3.2.9), as sent by some non-compliant
++ * peripherals. Reading stops once max_len octets have been received.
++ */
++unsigned int bt_gatt_client_read_long_value_max_len(
++					struct bt_gatt_client *client,
++					uint16_t value_handle, uint16_t offset,
++					uint16_t max_len,
++					bt_gatt_client_read_callback_t callback,
++					void *user_data,
++					bt_gatt_client_destroy_func_t destroy)
++{
++	return read_long_value(client, value_handle, offset, max_len,
++					callback, user_data, destroy);
++}
++
+ unsigned int bt_gatt_client_write_without_response(
+ 					struct bt_gatt_client *client,
+ 					uint16_t value_handle,
+diff -ruN a/src/shared/gatt-client.h b/src/shared/gatt-client.h
+--- a/src/shared/gatt-client.h	2026-12-22 21:09:15.307100361 +0800
++++ b/src/shared/gatt-client.h	2026-12-22 21:09:15.309061453 +0800
+@@ -80,6 +80,13 @@
+ 					bt_gatt_client_read_callback_t callback,
+ 					void *user_data,
+ 					bt_gatt_client_destroy_func_t destroy);
++unsigned int bt_gatt_client_read_long_value_max_len(
++					struct bt_gatt_client *client,
++					uint16_t value_handle, uint16_t offset,
++					uint16_t max_len,
++					bt_gatt_client_read_callback_t callback,
++					void *user_data,
++					bt_gatt_client_destroy_func_t destroy);
+ unsigned int bt_gatt_client_read_multiple(struct bt_gatt_client *client,
+ 					uint16_t *handles, uint8_t num_handles,
+ 					bt_gatt_client_read_callback_t callback,
+diff -ruN a/src/shared/hog.c b/src/shared/hog.c
+--- a/src/shared/hog.c	2026-12-22 21:09:15.324850093 +0800
++++ b/src/shared/hog.c	2026-12-22 21:09:15.328936765 +0800
+@@ -56,6 +56,13 @@
+ #define HOG_PROTO_MODE_BOOT    0
+ #define HOG_PROTO_MODE_REPORT  1
+ 
++/* Some peripherals expose a Report Map longer than the 512 octets an
++ * attribute value may have (Core v5.4, Vol 3, Part F, Section 3.2.9).
++ * When enabled, accept up to the size of HID descriptor UHID_CREATE2 can
++ * take.
++ */
++#define HOG_REPORT_MAP_LONG_MAX_LEN	4096
++
+ #define HOG_INFO_FLAG_SCI_SUPPORTED	0x04
+ #define HOG_INFO_FLAG_SCI_LOW_POWER	0x08
+ 
+@@ -88,6 +95,7 @@
+ 	uint16_t		report_map_handle;
+ 	uint8_t			*report_map;
+ 	uint16_t		report_map_len;
++	uint16_t		report_map_max_len;
+ 	uint16_t		sci_mode_handle;
+ 	uint8_t			sci_mode_props;
+ 	unsigned int		sci_mode_id;
+@@ -151,7 +159,8 @@
+  * The requests are cancelled by cancelling all the requests of the client,
+  * which is a clone owned by hog, once detached.
+  */
+-static void read_char(struct bt_hog *hog, uint16_t handle, bool cache,
++static void read_char_max_len(struct bt_hog *hog, uint16_t handle,
++				bool cache, uint16_t max_len,
+ 				bt_gatt_client_read_callback_t func, void *data)
+ {
+ 	if (cache) {
+@@ -169,11 +178,18 @@
+ 		}
+ 	}
+ 
+-	if (!bt_gatt_client_read_value(hog->client, handle, func, data,
+-								NULL))
++	if (!bt_gatt_client_read_long_value_max_len(hog->client, handle, 0,
++						max_len, func, data, NULL))
+ 		DBG(hog, "Could not read handle 0x%04x", handle);
+ }
+ 
++static void read_char(struct bt_hog *hog, uint16_t handle, bool cache,
++				bt_gatt_client_read_callback_t func, void *data)
++{
++	read_char_max_len(hog, handle, cache, BT_ATT_MAX_VALUE_LEN, func,
++									data);
++}
++
+ /* Cache a static value in the gatt_db, see read_char */
+ static void cache_value(struct bt_hog *hog, uint16_t handle,
+ 				const uint8_t *value, uint16_t length)
+@@ -1095,7 +1111,9 @@
+ 		 * handled by reading it with Read Blob, unless cached.
+ 		 */
+ 		hog->report_map_handle = value_handle;
+-		read_char(hog, value_handle, true, report_map_read_cb, hog);
++		read_char_max_len(hog, value_handle, true,
++					hog->report_map_max_len,
++					report_map_read_cb, hog);
+ 
+ 		gatt_db_service_foreach_desc(attr, foreach_hog_external, hog);
+ 		return;
+@@ -1186,6 +1204,7 @@
+ 	hog->version = version;
+ 	hog->type = type;
+ 	hog->attr = attr;
++	hog->report_map_max_len = BT_ATT_MAX_VALUE_LEN;
+ 
+ 	return hog;
+ }
+@@ -1212,6 +1231,7 @@
+ 	instance->debug_data = hog->debug_data;
+ 	instance->sci_mode_func = hog->sci_mode_func;
+ 	instance->sci_mode_data = hog->sci_mode_data;
++	instance->report_map_max_len = hog->report_map_max_len;
+ 
+ 	queue_push_tail(hog->instances, bt_hog_ref(instance));
+ }
+@@ -1327,6 +1347,21 @@
+ 		bt_hog_set_ids(entry->data, vendor, product, version);
+ }
+ 
++void bt_hog_set_long_report_map(struct bt_hog *hog, bool enable)
++{
++	const struct queue_entry *entry;
++
++	if (!hog)
++		return;
++
++	hog->report_map_max_len = enable ? HOG_REPORT_MAP_LONG_MAX_LEN :
++							BT_ATT_MAX_VALUE_LEN;
++
++	for (entry = queue_get_entries(hog->instances); entry;
++							entry = entry->next)
++		bt_hog_set_long_report_map(entry->data, enable);
++}
++
+ static void discovery_idle(void *user_data)
+ {
+ 	struct bt_hog *hog = user_data;
+diff -ruN a/src/shared/hog.h b/src/shared/hog.h
+--- a/src/shared/hog.h	2026-12-22 21:09:15.342955937 +0800
++++ b/src/shared/hog.h	2026-12-22 21:09:15.345722124 +0800
+@@ -46,6 +46,11 @@
+ void bt_hog_set_ids(struct bt_hog *hog, uint16_t vendor, uint16_t product,
+ 							uint16_t version);
+ 
++/* Accept a Report Map longer than the 512 octets an attribute value may
++ * have, as exposed by some non-compliant devices. Disabled by default.
++ */
++void bt_hog_set_long_report_map(struct bt_hog *hog, bool enable);
++
+ bool bt_hog_attach(struct bt_hog *hog, struct bt_gatt_client *client);
+ void bt_hog_detach(struct bt_hog *hog, bool force);
+ 

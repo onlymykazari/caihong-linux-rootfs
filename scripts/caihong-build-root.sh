@@ -181,6 +181,9 @@ case $distribution in
 			pkgconf
 			libyaml
 			libevent
+			alsa-lib
+			dbus
+			readline
 			openssl
 			gnutls
 			libdrm
@@ -267,6 +270,13 @@ case $distribution in
 			libjpeg-turbo-devel
 			libtiff-devel
 			alsa-utils
+			alsa-lib-devel
+			autoconf
+			automake
+			dbus-devel
+			libtool
+			libudev-devel
+			readline-devel
 			systemd-devel
 			wayland-devel
 			mesa-libEGL-devel

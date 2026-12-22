@@ -55,9 +55,10 @@ root=PARTLABEL=linux rootfstype=ext4 rootwait rw
 - `caihong-platform-<version>-1-aarch64.pkg.tar.zst`：Arch Linux ARM 原生平台包，
   包含 Caihong 服务、固件、
   工具、Caihong Toolbox、libcamera、Plasma Camera、qbootctl、带 Qualcomm
-  CPU 驱动的 power-profiles-daemon、Qualcomm Iris VA-API 驱动和设备集成的
-  Qualcomm NPU／QNN／HTP 运行时和 Hexagon DSP 组件。它既是增量更新包，也是新构建 rootfs
-  镜像中设备内容的唯一来源。
+  CPU 驱动的 power-profiles-daemon、修复了 HID Report Map 超过 512 字节问题的
+  BlueZ 5.88 `bluetoothd`（供蓝牙 Pogo 键盘使用）、Qualcomm Iris VA-API 驱动和
+  设备集成的 Qualcomm NPU／QNN／HTP 运行时和 Hexagon DSP 组件。它既是增量更新包，
+  也是新构建 rootfs 镜像中设备内容的唯一来源。
 - `caihong-platform-<version>-1.aarch64.rpm`：Armada 原生平台 RPM，包含同样的
   基础硬件组件、Caihong Toolbox 和 NPU，按 Fedora 的 `lib64` 布局构建。
   不再单独交付 NPU 压缩包。

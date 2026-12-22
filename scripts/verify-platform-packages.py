@@ -134,6 +134,9 @@ def verify(release, distribution, libdir, suffix):
         f'usr/{libdir}/dri/qcom_drv_video.so',
         f'usr/{libdir}/dri/msm_drv_video.so',
         'usr/lib/power-profiles-daemon',
+        'usr/libexec/caihong-platform/bluetoothd',
+        'usr/share/caihong/bluez-build-info',
+        'usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf',
         'usr/local/sbin/qbootctl', 'usr/local/libexec/caihong-nvram-mac',
         'usr/local/sbin/caihong-npu-info',
         'usr/bin/adbd', 'usr/lib/caihong-adbd/runtime',
@@ -181,6 +184,11 @@ def verify(release, distribution, libdir, suffix):
         required.update((f'usr/share/caihong-npu/dsp/v75/{name}', f'usr/lib/dsp/{name}'))
     for name in ('libQnnHtp.so', 'libQnnHtpPrepare.so', 'libQnnHtpV75Stub.so'):
         required.add(f'usr/{libdir}/{name}')
+    dropin = read_archive(
+        package, '-xOf',
+        'usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf')
+    if 'ExecStart=/usr/libexec/caihong-platform/bluetoothd' not in dropin:
+        raise ValueError(f'{package.name} bluetooth drop-in does not start the patched bluetoothd')
     required.update(source_paths(PROJECT, distribution))
     missing = required - listing
     if missing:
