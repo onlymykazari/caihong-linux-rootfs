@@ -41,6 +41,8 @@ etc/systemd/user/app.slice.d/50-caihong-scheduling.conf
 etc/systemd/user/background.slice.d/50-caihong-scheduling.conf
 etc/systemd/user/session.slice.d/50-caihong-scheduling.conf
 etc/systemd/system/bluetooth.target.wants/bluetooth.service
+usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf
+usr/libexec/caihong-platform/bluetoothd
 etc/systemd/system/display-manager.service
 etc/systemd/system/multi-user.target.wants/NetworkManager.service
 etc/systemd/system/multi-user.target.wants/caihong-bluetooth-autostart.service
@@ -358,6 +360,16 @@ fi
 
 if ! grep -qx 'AutoEnable=true' "$target/etc/bluetooth/main.conf"; then
 	echo "BlueZ controller auto-enable policy is missing" >&2
+	failed=1
+fi
+if ! grep -Eq '^LongReportMap[[:space:]]*=[[:space:]]*true$' \
+	"$target/etc/bluetooth/main.conf"; then
+	echo "BlueZ long HID Report Map policy is missing" >&2
+	failed=1
+fi
+if ! grep -qx 'ExecStart=/usr/libexec/caihong-platform/bluetoothd' \
+	"$target/usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf"; then
+	echo "BlueZ bluetoothd override is missing" >&2
 	failed=1
 fi
 if ! grep -qx 'launchState=enable' "$target/etc/xdg/bluedevilglobalrc"; then

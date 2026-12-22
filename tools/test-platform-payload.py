@@ -29,6 +29,7 @@ class PlatformPayloadTests(unittest.TestCase):
             'install-caihong-qbootctl-stage.sh',
             'install-caihong-utilities-stage.sh',
             'install-caihong-ppd-stage.sh',
+            'install-caihong-bluez-stage.sh',
             'install-caihong-ssc-stage.sh',
             'install-caihong-npu.sh',
         ):
@@ -83,8 +84,23 @@ class PlatformPayloadTests(unittest.TestCase):
             'gstreamer-1.0/libgstlibcamera.so',
             'usr/local/sbin/qbootctl',
             'usr/lib/power-profiles-daemon',
+            'usr/libexec/caihong-platform/bluetoothd',
+            'usr/share/caihong/bluez-build-info',
+            'usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf',
         ):
             self.assertIn(path, verifier)
+
+    def test_platform_ships_patched_bluez_for_long_report_maps(self):
+        dropin = (PROJECT / 'rootfs/archlinuxarm/usr/lib/systemd/system/'
+                            'bluetooth.service.d/10-caihong-report-map.conf').read_text()
+        self.assertIn('ExecStart=\n', dropin)
+        self.assertIn('ExecStart=/usr/libexec/caihong-platform/bluetoothd', dropin)
+        main_conf = (PROJECT / 'rootfs/archlinuxarm/etc/bluetooth/main.conf').read_text()
+        self.assertIn('LongReportMap = true', main_conf)
+        dependencies = (PROJECT / 'config/dependencies.env').read_text()
+        self.assertIn('BLUEZ_REF=5.88', dependencies)
+        checkout = (PROJECT / 'scripts/checkout-dependencies.sh').read_text()
+        self.assertIn('checkout BLUEZ', checkout)
 
     def test_armada_payload_uses_lib64(self):
         release = (PROJECT / '.github/workflows/release.yml').read_text()

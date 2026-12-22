@@ -30,6 +30,7 @@ class NativePlatformPackageTests(unittest.TestCase):
                 'install-caihong-vaapi-stage.sh', 'install-caihong-libcamera-stage.sh',
                 'install-caihong-plasma-camera-stage.sh', 'install-caihong-qbootctl-stage.sh',
                 'install-caihong-ppd-stage.sh',
+                'install-caihong-bluez-stage.sh',
                 'install-caihong-ssc-stage.sh',
             ):
                 helper = scripts / name
@@ -45,6 +46,12 @@ class NativePlatformPackageTests(unittest.TestCase):
                                'printf toolbox > "$1/usr/bin/caihong-toolbox"\n'
                                'printf service > "$1/usr/lib/caihong-toolbox/caihong-toolbox-service"\n')
             toolbox.chmod(0o755)
+            bluez = scripts / 'install-caihong-bluez-stage.sh'
+            bluez.write_text('#!/bin/sh\nset -eu\n'
+                             'mkdir -p "$1/usr/libexec/caihong-platform" "$1/usr/share/caihong"\n'
+                             'printf bluetoothd > "$1/usr/libexec/caihong-platform/bluetoothd"\n'
+                             'printf long-report-map > "$1/usr/share/caihong/bluez-build-info"\n')
+            bluez.chmod(0o755)
             ssc = scripts / 'install-caihong-ssc-stage.sh'
             ssc.write_text('#!/bin/sh\nset -eu\n'
                            'test -f "$1/usr/local/lib/caihong-ssc/libssc.so.2"\n'

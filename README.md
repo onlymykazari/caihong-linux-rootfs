@@ -44,9 +44,10 @@ with Caihong device work built from the `caihong-v7.3` branch.
   containing the same kernel payload.
 - `caihong-platform-<version>-1-aarch64.pkg.tar.zst`: the native Arch Linux ARM package
   for Caihong services, firmware, tools, Caihong Toolbox, libcamera, Plasma
-  Camera, qbootctl, power-profiles-daemon with the Qualcomm CPU driver, the
-  Qualcomm Iris VA-API driver, Qualcomm NPU/QNN/HTP runtime, Hexagon DSP components
-  and device integration. It
+  Camera, qbootctl, power-profiles-daemon with the Qualcomm CPU driver, a
+  BlueZ 5.88 `bluetoothd` with the long HID Report Map fix for the Bluetooth
+  Pogo keyboard, the Qualcomm Iris VA-API driver, Qualcomm NPU/QNN/HTP runtime,
+  Hexagon DSP components and device integration. It
   is both the incremental update and the only device-content source installed
   into a freshly built rootfs image.
 - `caihong-platform-<version>-1.aarch64.rpm`: the native Armada platform RPM with
