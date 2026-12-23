@@ -55,18 +55,16 @@ check_binder_support()
 		echo "unknown"
 		return 2
 	fi
-	local has_ipc=0 has_binderfs=0
-	if grep -qx 'CONFIG_ANDROID_BINDER_IPC=y' <<< "$cfg"; then
-		has_ipc=1
-	fi
-	if grep -qx 'CONFIG_ANDROID_BINDERFS=y' <<< "$cfg"; then
-		has_binderfs=1
-	fi
-	if (( has_ipc && has_binderfs )); then
-		echo "supported"
+	if grep -qx 'CONFIG_ANDROID_BINDER_IPC=y' <<< "$cfg" &&
+		grep -qx 'CONFIG_ANDROID_BINDERFS=y' <<< "$cfg"; then
+		echo "supported (classic C binder)"
 		return 0
 	fi
-	echo "missing (CONFIG_ANDROID_BINDER_IPC=y=$has_ipc, CONFIG_ANDROID_BINDERFS=y=$has_binderfs)"
+	if grep -qx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' <<< "$cfg"; then
+		echo "supported (Rust binder)"
+		return 0
+	fi
+	echo "missing (need CONFIG_ANDROID_BINDER_IPC=y + CONFIG_ANDROID_BINDERFS=y, or CONFIG_ANDROID_BINDER_IPC_RUST=y)"
 	return 1
 }
 
@@ -79,7 +77,7 @@ cmd_status()
 {
 	local binder_state pkgs
 	binder_state=$(check_binder_support || true)
-	echo "Kernel classic Binder: $binder_state"
+	echo "Kernel Android Binder: $binder_state"
 	if [[ -f $droidloom_conf ]]; then
 		echo "Repo config: present ($droidloom_conf)"
 	else
@@ -130,8 +128,8 @@ cmd_install()
 	local binder_state rc=0
 	binder_state=$(check_binder_support) || rc=$?
 	if (( rc != 0 )); then
-		echo "caihong-droidloom: kernel does not satisfy classic Android Binder requirement: $binder_state" >&2
-		echo "Ensure CONFIG_ANDROID_BINDER_IPC=y and CONFIG_ANDROID_BINDERFS=y are enabled in the running kernel." >&2
+		echo "caihong-droidloom: kernel does not satisfy Android Binder requirement: $binder_state" >&2
+		echo "Ensure CONFIG_ANDROID_BINDER_IPC=y + CONFIG_ANDROID_BINDERFS=y or CONFIG_ANDROID_BINDER_IPC_RUST=y is enabled in the running kernel." >&2
 		exit 1
 	fi
 

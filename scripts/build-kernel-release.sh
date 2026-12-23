@@ -36,6 +36,11 @@ done
 [ -f "$linux_dir/Makefile" ] || { echo "missing Linux tree: $linux_dir" >&2; exit 1; }
 mkdir -p "$kernel_out" "$release_dir"
 
+if grep -qx 'CONFIG_RUST=y' "$linux_dir/arch/arm64/configs/caihong_defconfig"; then
+	make -C "$linux_dir" O="$kernel_out" ARCH=arm64 \
+		CROSS_COMPILE="$cross_compile" CC="$kernel_cc" HOSTCC="$kernel_hostcc" \
+		rustavailable
+fi
 make -C "$linux_dir" O="$kernel_out" ARCH=arm64 \
 	CROSS_COMPILE="$cross_compile" CC="$kernel_cc" HOSTCC="$kernel_hostcc" \
 	caihong_defconfig
@@ -61,13 +66,26 @@ if ! grep -Eq '^CONFIG_LSM="([^"]*,)?landlock(,[^"]*)?"$' "$kernel_out/.config";
 	exit 1
 fi
 for setting in \
-	CONFIG_ANDROID_BINDER_IPC=y CONFIG_ANDROID_BINDERFS=y \
 	CONFIG_PSI=y CONFIG_USER_NS=y; do
 	grep -qx "$setting" "$kernel_out/.config" || {
 		echo "kernel configuration missing Android container requirement: $setting" >&2
 		exit 1
 	}
 done
+has_c_binder=0
+if grep -qx 'CONFIG_ANDROID_BINDER_IPC=y' "$kernel_out/.config" &&
+	grep -qx 'CONFIG_ANDROID_BINDERFS=y' "$kernel_out/.config"; then
+	has_c_binder=1
+fi
+has_rust_binder=0
+if grep -qx 'CONFIG_RUST=y' "$kernel_out/.config" &&
+	grep -qx 'CONFIG_ANDROID_BINDER_IPC_RUST=y' "$kernel_out/.config"; then
+	has_rust_binder=1
+fi
+if [ "$has_c_binder" -eq 0 ] && [ "$has_rust_binder" -eq 0 ]; then
+	echo "kernel configuration missing Android Binder support (need CONFIG_ANDROID_BINDER_IPC=y + CONFIG_ANDROID_BINDERFS=y, or CONFIG_RUST=y + CONFIG_ANDROID_BINDER_IPC_RUST=y)" >&2
+	exit 1
+fi
 
 make -C "$linux_dir" O="$kernel_out" ARCH=arm64 \
 	CROSS_COMPILE="$cross_compile" \

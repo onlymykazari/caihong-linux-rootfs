@@ -38,13 +38,15 @@ class DenialKernelInvariantTests(unittest.TestCase):
         self.work = Path(self.temporary.name)
 
     def test_build_kernel_and_verify_release_enforce_binder_and_container_configs(self):
-        expected = (
-            "CONFIG_ANDROID_BINDER_IPC=y",
-            "CONFIG_ANDROID_BINDERFS=y",
+        for setting in (
             "CONFIG_PSI=y",
             "CONFIG_USER_NS=y",
-        )
-        for setting in expected:
+            "CONFIG_ANDROID_BINDER_IPC=y",
+            "CONFIG_ANDROID_BINDERFS=y",
+            "CONFIG_RUST=y",
+            "CONFIG_ANDROID_BINDER_IPC_RUST=y",
+            "rustavailable",
+        ):
             self.assertIn(setting, BUILD_KERNEL)
 
         spec = importlib.util.spec_from_file_location(
@@ -52,7 +54,7 @@ class DenialKernelInvariantTests(unittest.TestCase):
         )
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        for setting in expected:
+        for setting in ("CONFIG_PSI=y", "CONFIG_USER_NS=y"):
             self.assertIn(setting, mod.REQUIRED_CONFIGS)
 
         kernel = b"Linux version 7.4.0-caihong\0" + b"SQE_FW" + b"GMU_FW"
@@ -92,14 +94,21 @@ class DenialKernelInvariantTests(unittest.TestCase):
             "".join(f"kernel/{m}.ko\n" for m in mod.REQUIRED_MODULES_OR_BUILTIN)
         )
 
-        cfg_ok = self.work / "config.ok"
-        cfg_ok.write_text(
+        cfg_c = self.work / "config.c"
+        cfg_c.write_text(
             "\n".join(mod.REQUIRED_CONFIGS)
-            + '\nCONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,ipe,bpf"\n'
+            + "\nCONFIG_ANDROID_BINDER_IPC=y\nCONFIG_ANDROID_BINDERFS=y\n"
+            + 'CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,ipe,bpf"\n'
+        )
+        cfg_rust = self.work / "config.rust"
+        cfg_rust.write_text(
+            "\n".join(mod.REQUIRED_CONFIGS)
+            + "\nCONFIG_RUST=y\nCONFIG_ANDROID_BINDER_IPC_RUST=y\n"
+            + 'CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,ipe,bpf"\n'
         )
         cfg_no_binder = self.work / "config.nobinder"
         cfg_no_binder.write_text(
-            "\n".join(s for s in mod.REQUIRED_CONFIGS if s != "CONFIG_ANDROID_BINDER_IPC=y")
+            "\n".join(mod.REQUIRED_CONFIGS)
             + '\nCONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,ipe,bpf"\n'
         )
 
@@ -114,12 +123,15 @@ class DenialKernelInvariantTests(unittest.TestCase):
             "--root-partlabel", "linux",
             "--manifest", str(self.work / "manifest.json"),
         ]
-        ok = subprocess.run(common + ["--config", str(cfg_ok)], text=True, capture_output=True)
-        self.assertEqual(ok.returncode, 0, ok.stderr)
+        ok_c = subprocess.run(common + ["--config", str(cfg_c)], text=True, capture_output=True)
+        self.assertEqual(ok_c.returncode, 0, ok_c.stderr)
+
+        ok_rust = subprocess.run(common + ["--config", str(cfg_rust)], text=True, capture_output=True)
+        self.assertEqual(ok_rust.returncode, 0, ok_rust.stderr)
 
         bad = subprocess.run(common + ["--config", str(cfg_no_binder)], text=True, capture_output=True)
         self.assertNotEqual(bad.returncode, 0)
-        self.assertIn("CONFIG_ANDROID_BINDER_IPC=y", bad.stderr)
+        self.assertIn("Android Binder", bad.stderr)
 
 
 class DenialHelperTests(unittest.TestCase):
@@ -178,12 +190,14 @@ class DenialHelperTests(unittest.TestCase):
         )
         self.assertEqual(dedup_locked["ARGS"], "--start-locked")
 
-    def _make_droidloom_env(self, binder_enabled: bool = True):
-        bin_dir = self.work / "dl-bin"
+    def _make_droidloom_env(self, binder_mode: str = "c"):
+        root = self.work / f"dl-{binder_mode}"
+        root.mkdir(parents=True, exist_ok=True)
+        bin_dir = root / "dl-bin"
         bin_dir.mkdir(exist_ok=True)
-        pac_log = self.work / "pacman.log"
-        sys_log = self.work / "systemctl.log"
-        pkg_db = self.work / "installed.txt"
+        pac_log = root / "pacman.log"
+        sys_log = root / "systemctl.log"
+        pkg_db = root / "installed.txt"
         pkg_db.write_text("bash\ndenial\n")
 
         pacman = bin_dir / "pacman"
@@ -227,16 +241,18 @@ esac
         )
         systemctl.chmod(0o755)
 
-        pac_conf = self.work / "pacman.conf"
+        pac_conf = root / "pacman.conf"
         pac_conf.write_text("[options]\nArchitecture = aarch64\n[denial]\n")
-        dl_conf = self.work / "caihong-droidloom.conf"
-        kcfg = self.work / "kernel.config"
-        if binder_enabled:
+        dl_conf = root / "caihong-droidloom.conf"
+        kcfg = root / "kernel.config"
+        if binder_mode == "c":
             kcfg.write_text("CONFIG_ANDROID_BINDER_IPC=y\nCONFIG_ANDROID_BINDERFS=y\n")
+        elif binder_mode == "rust":
+            kcfg.write_text("CONFIG_RUST=y\nCONFIG_ANDROID_BINDER_IPC_RUST=y\n")
         else:
-            kcfg.write_text("CONFIG_ANDROID_BINDER_IPC_RUST=y\n")
-        data_dir = self.work / "var-lib-droidloom"
-        sync_dir = self.work / "sync"
+            kcfg.write_text("CONFIG_PSI=y\n")
+        data_dir = root / "var-lib-droidloom"
+        sync_dir = root / "sync"
         sync_dir.mkdir(exist_ok=True)
         (sync_dir / "droidloom.db").write_text("db")
 
@@ -254,11 +270,11 @@ esac
         return env, pac_conf, dl_conf, data_dir, sync_dir, pac_log, pkg_db
 
     def test_droidloom_install_idempotency_and_uninstall_data_policy(self):
-        env, pac_conf, dl_conf, data_dir, sync_dir, pac_log, pkg_db = self._make_droidloom_env(True)
+        env, pac_conf, dl_conf, data_dir, sync_dir, pac_log, pkg_db = self._make_droidloom_env("c")
 
         status0 = subprocess.run(["bash", str(DROIDLOOM_HELPER), "status"], env=env, text=True, capture_output=True)
         self.assertEqual(status0.returncode, 0, status0.stderr)
-        self.assertIn("Kernel classic Binder: supported", status0.stdout)
+        self.assertIn("Kernel Android Binder: supported (classic C binder)", status0.stdout)
         self.assertIn("Installed packages: none", status0.stdout)
 
         inst = subprocess.run(["bash", str(DROIDLOOM_HELPER), "install", "--gapps"], env=env, text=True, capture_output=True)
@@ -299,13 +315,27 @@ esac
         self.assertEqual(purge.returncode, 0, purge.stderr)
         self.assertFalse(data_dir.exists())
 
-    def test_droidloom_install_rejects_kernel_without_classic_binder(self):
-        env, pac_conf, dl_conf, *_ = self._make_droidloom_env(binder_enabled=False)
-        res = subprocess.run(["bash", str(DROIDLOOM_HELPER), "install"], env=env, text=True, capture_output=True)
+    def test_droidloom_supports_rust_binder_and_rejects_missing_binder(self):
+        env_rust, _, dl_conf_rust, *_ = self._make_droidloom_env("rust")
+        status_rust = subprocess.run(
+            ["bash", str(DROIDLOOM_HELPER), "status"], env=env_rust, text=True, capture_output=True
+        )
+        self.assertEqual(status_rust.returncode, 0, status_rust.stderr)
+        self.assertIn("Kernel Android Binder: supported (Rust binder)", status_rust.stdout)
+        inst_rust = subprocess.run(
+            ["bash", str(DROIDLOOM_HELPER), "install"], env=env_rust, text=True, capture_output=True
+        )
+        self.assertEqual(inst_rust.returncode, 0, inst_rust.stderr)
+        self.assertTrue(dl_conf_rust.is_file())
+
+        env_none, pac_conf_none, dl_conf_none, *_ = self._make_droidloom_env("none")
+        res = subprocess.run(
+            ["bash", str(DROIDLOOM_HELPER), "install"], env=env_none, text=True, capture_output=True
+        )
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn("classic Android Binder", res.stderr)
-        self.assertFalse(dl_conf.exists())
-        self.assertNotIn("Include =", pac_conf.read_text())
+        self.assertIn("Android Binder", res.stderr)
+        self.assertFalse(dl_conf_none.exists())
+        self.assertNotIn("Include =", pac_conf_none.read_text())
 
     def test_denial_control_menu_exposes_session_droidloom_and_userdata_guard(self):
         bin_dir = self.work / "ctrl-bin"
@@ -394,8 +424,14 @@ class DenialBuildInvariantTests(unittest.TestCase):
         self.assertIn("FORBIDDEN_NON_KDE_DEPS", PLATFORM_VERIFIER)
         self.assertIn("caihong-denial-rootfs-", RELEASE_YML)
         self.assertIn("DISTRIBUTION=denial", RELEASE_YML)
+        self.assertIn("libclang-dev", RELEASE_YML)
+        self.assertIn("rust-src", RELEASE_YML)
+        self.assertIn("bindgen-cli", RELEASE_YML)
         self.assertIn("kernel-and-denial", KERNEL_YML)
         self.assertIn("DISTRIBUTION=denial", KERNEL_YML)
+        self.assertIn("libclang-dev", KERNEL_YML)
+        self.assertIn("rust-src", KERNEL_YML)
+        self.assertIn("bindgen-cli", KERNEL_YML)
         self.assertIn("test-denial-platform.py", CI_YML)
         self.assertIn("scripts/package-denial-rootfs.sh", CI_YML)
         self.assertIn("scripts/verify-denial-rootfs.sh", CI_YML)

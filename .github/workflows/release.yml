@@ -55,9 +55,30 @@ jobs:
           sudo apt-get install -y \
             alsa-utils android-sdk-libsparse-utils bc bison build-essential \
             ccache curl dwarves e2fsprogs flex git kmod libarchive-tools \
-            libegl-dev libelf-dev libgbm-dev libgles-dev libdrm-dev \
+            libclang-dev libegl-dev libelf-dev libgbm-dev libgles-dev libdrm-dev \
             libssl-dev libva-dev meson ninja-build pkg-config python3 rpm \
             rsync shellcheck skopeo umoci zstd
+
+      - name: Restore Rust bindgen cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bindgen
+          key: bindgen-cli-0.72.1-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Set up Rust toolchain for kernel
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bindgen/bin:$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          rustup component add rust-src
+          if ! command -v bindgen >/dev/null 2>&1; then
+            cargo install --locked --root "$HOME/.local/bindgen" --version 0.72.1 bindgen-cli
+          fi
+          printf '%s\n%s\n' "$HOME/.local/bindgen/bin" "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustc --version
+          bindgen --version
 
       - name: Restore package downloads
         uses: actions/cache@v4

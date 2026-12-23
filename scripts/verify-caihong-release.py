@@ -32,8 +32,6 @@ REQUIRED_CONFIGS = (
     "CONFIG_SECURITY=y",
     "CONFIG_SECURITYFS=y",
     "CONFIG_SECURITY_LANDLOCK=y",
-    "CONFIG_ANDROID_BINDER_IPC=y",
-    "CONFIG_ANDROID_BINDERFS=y",
     "CONFIG_PSI=y",
     "CONFIG_USER_NS=y",
 )
@@ -182,6 +180,20 @@ def main() -> int:
             break
     if "landlock" not in lsm_entries:
         raise VerificationError("kernel CONFIG_LSM does not enable landlock")
+    has_c_binder = {
+        "CONFIG_ANDROID_BINDER_IPC=y",
+        "CONFIG_ANDROID_BINDERFS=y",
+    } <= config_lines
+    has_rust_binder = {
+        "CONFIG_RUST=y",
+        "CONFIG_ANDROID_BINDER_IPC_RUST=y",
+    } <= config_lines
+    if not (has_c_binder or has_rust_binder):
+        raise VerificationError(
+            "kernel lacks Android Binder support "
+            "(need CONFIG_ANDROID_BINDER_IPC=y + CONFIG_ANDROID_BINDERFS=y, "
+            "or CONFIG_RUST=y + CONFIG_ANDROID_BINDER_IPC_RUST=y)"
+        )
 
     kernel_release, release_dir = one_module_release(args.module_tree)
     if kernel_release.encode("ascii") not in kernel:
