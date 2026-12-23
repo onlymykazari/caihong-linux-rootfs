@@ -454,23 +454,26 @@ echo "initializing Arch Linux ARM and Denial package keyrings"
 
 # Fetch and strictly verify Denial's release signing key before enabling [denial].
 curl -fsSL --retry 4 --retry-delay 2 -o "$rootfs/tmp/denial-repo-key.asc" "$denial_key_url"
-"$chroot_tool" "$rootfs" "${chroot_env[@]}" bash -c '
-	set -euo pipefail
-	expected=$1
-	keyfile=/tmp/denial-repo-key.asc
-	gpghome=/tmp/denial-gpg-verify
-	mkdir -p "$gpghome"
-	chmod 0700 "$gpghome"
-	actual_fprs=$(gpg --homedir "$gpghome" --show-keys --with-colons "$keyfile" | awk -F: '\''$1=="fpr"{print $10}'\'')
-	if ! printf "%s\n" "$actual_fprs" | grep -qx "$expected"; then
-		echo "Denial repository GPG fingerprint mismatch! Expected $expected, got:" >&2
-		printf "%s\n" "$actual_fprs" >&2
-		exit 1
-	fi
-	pacman-key --add "$keyfile"
-	pacman-key --lsign-key "$expected"
-	rm -rf -- "$gpghome" "$keyfile"
-' _ "$denial_key_fingerprint"
+cat > "$rootfs/tmp/verify-denial-key.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+expected=$1
+keyfile=/tmp/denial-repo-key.asc
+gpghome=/tmp/denial-gpg-verify
+mkdir -p "$gpghome"
+chmod 0700 "$gpghome"
+actual_fprs=$(gpg --homedir "$gpghome" --show-keys --with-colons "$keyfile" | awk -F: '$1=="fpr"{print $10}')
+if ! grep -qx "$expected" <<< "$actual_fprs"; then
+	echo "Denial repository GPG fingerprint mismatch! Expected $expected, got:" >&2
+	printf '%s\n' "$actual_fprs" >&2
+	exit 1
+fi
+pacman-key --add "$keyfile"
+pacman-key --lsign-key "$expected"
+rm -rf -- "$gpghome" "$keyfile" /tmp/verify-denial-key.sh
+EOF
+chmod 0755 "$rootfs/tmp/verify-denial-key.sh"
+"$chroot_tool" "$rootfs" "${chroot_env[@]}" /tmp/verify-denial-key.sh "$denial_key_fingerprint"
 
 write_denial_pacman_conf
 if [[ -d $package_cache ]]; then
