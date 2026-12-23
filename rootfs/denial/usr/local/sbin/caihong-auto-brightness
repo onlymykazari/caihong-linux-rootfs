@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Lightweight ambient-light backlight controller for OnePlus Pad Pro on Hyprland.
+
+Reuses the 11-point OPlus ambient-light curve extracted from stock firmware
+(1..40000 lux -> 0%..100% display brightness) and drives the ktz8866-backlight
+sysfs device via iio-sensor-proxy over the system D-Bus.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import signal
+import sys
+import time
+
+
+# Stock-derived OPlus lux breakpoints for 0%, 10%, ..., 100% brightness.
+LUX_CURVE = (
+    0.0,
+    8.96,
+    30.8,
+    71.4,
+    512.0,
+    952.5,
+    1304.0,
+    1651.5,
+    1867.3333333333333,
+    7030.0,
+    40000.0,
+)
+SENSOR_BUS = "net.hadess.SensorProxy"
+SENSOR_PATH = "/net/hadess/SensorProxy"
+PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
+
+
+def load_config(path: Path) -> dict[str, str]:
+    defaults = {
+        "BACKLIGHT_DEVICE": "ktz8866-backlight",
+        "MIN_PERCENT": "5",
+        "MAX_PERCENT": "100",
+        "HYSTERESIS_PERCENT": "3",
+        "OVERRIDE_HOLD_SECONDS": "300",
+        "POLL_INTERVAL_SECONDS": "2",
+    }
+    if not path.is_file():
+        return defaults
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if key in defaults:
+            defaults[key] = value.strip()
+    return defaults
+
+
+def lux_to_percent(lux: float, min_percent: float = 5.0, max_percent: float = 100.0) -> float:
+    """Interpolate lux against the 11-point stock OPlus curve."""
+    if lux <= LUX_CURVE[0]:
+        raw = 0.0
+    elif lux >= LUX_CURVE[-1]:
+        raw = 100.0
+    else:
+        raw = 100.0
+        for index in range(len(LUX_CURVE) - 1):
+            low, high = LUX_CURVE[index], LUX_CURVE[index + 1]
+            if low <= lux <= high:
+                span = high - low
+                fraction = (lux - low) / span if span > 0 else 0.0
+                raw = (index + fraction) * 10.0
+                break
+    return max(min_percent, min(max_percent, raw))
+
+
+def resolve_backlight(preferred: str, sysfs_root: Path = Path("/sys/class/backlight")) -> Path:
+    if preferred:
+        candidate = sysfs_root / preferred
+        if (candidate / "brightness").is_file() and (candidate / "max_brightness").is_file():
+            return candidate
+    if sysfs_root.is_dir():
+        for entry in sorted(sysfs_root.iterdir()):
+            if (entry / "brightness").is_file() and (entry / "max_brightness").is_file():
+                return entry
+    raise FileNotFoundError(f"no usable backlight device under {sysfs_root}")
+
+
+def read_int(path: Path) -> int:
+    return int(path.read_text(encoding="utf-8").strip())
+
+
+def write_brightness(device: Path, value: int) -> None:
+    (device / "brightness").write_text(f"{value}\n", encoding="utf-8")
+
+
+class SensorClient:
+    def __init__(self) -> None:
+        from gi.repository import Gio, GLib
+
+        self.Gio = Gio
+        self.GLib = GLib
+        self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        self.claimed = False
+
+    def claim(self) -> None:
+        if self.claimed:
+            return
+        self.bus.call_sync(
+            SENSOR_BUS,
+            SENSOR_PATH,
+            SENSOR_BUS,
+            "ClaimLight",
+            None,
+            None,
+            self.Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        )
+        self.claimed = True
+
+    def release(self) -> None:
+        if not self.claimed:
+            return
+        try:
+            self.bus.call_sync(
+                SENSOR_BUS,
+                SENSOR_PATH,
+                SENSOR_BUS,
+                "ReleaseLight",
+                None,
+                None,
+                self.Gio.DBusCallFlags.NONE,
+                2000,
+                None,
+            )
+        except self.GLib.Error:
+            pass
+        finally:
+            self.claimed = False
+
+    def read_lux(self) -> float | None:
+        has_light = self.bus.call_sync(
+            SENSOR_BUS,
+            SENSOR_PATH,
+            PROPERTIES_IFACE,
+            "Get",
+            self.GLib.Variant("(ss)", (SENSOR_BUS, "HasAmbientLight")),
+            self.GLib.VariantType.new("(v)"),
+            self.Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        ).unpack()[0]
+        if not has_light:
+            return None
+        level = self.bus.call_sync(
+            SENSOR_BUS,
+            SENSOR_PATH,
+            PROPERTIES_IFACE,
+            "Get",
+            self.GLib.Variant("(ss)", (SENSOR_BUS, "LightLevel")),
+            self.GLib.VariantType.new("(v)"),
+            self.Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        ).unpack()[0]
+        return float(level)
+
+
+def ramp_brightness(device: Path, current: int, target: int, steps: int = 8) -> int:
+    if current == target or steps <= 1:
+        write_brightness(device, target)
+        return target
+    for step in range(1, steps + 1):
+        value = round(current + (target - current) * (step / steps))
+        write_brightness(device, value)
+        if step < steps:
+            time.sleep(0.03)
+    return target
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Caihong ambient-light backlight controller.")
+    parser.add_argument("--config", type=Path, default=Path("/etc/caihong-auto-brightness.conf"))
+    parser.add_argument("--once", action="store_true", help="apply one reading and exit")
+    parser.add_argument("--status", action="store_true", help="print current lux and target brightness")
+    args = parser.parse_args(argv)
+
+    cfg = load_config(args.config)
+    min_percent = max(1.0, min(100.0, float(cfg["MIN_PERCENT"])))
+    max_percent = max(min_percent, min(100.0, float(cfg["MAX_PERCENT"])))
+    hysteresis = max(0.5, float(cfg["HYSTERESIS_PERCENT"]))
+    override_hold = max(0.0, float(cfg["OVERRIDE_HOLD_SECONDS"]))
+    poll_interval = max(0.5, float(cfg["POLL_INTERVAL_SECONDS"]))
+
+    device = resolve_backlight(cfg["BACKLIGHT_DEVICE"])
+    max_brightness = read_int(device / "max_brightness")
+    client = SensorClient()
+
+    running = True
+
+    def stop(*_args) -> None:
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    last_written: int | None = None
+    paused_until = 0.0
+
+    try:
+        client.claim()
+        if args.status:
+            lux = client.read_lux()
+            current = read_int(device / "brightness")
+            if lux is None:
+                print(f"device={device.name} current={current}/{max_brightness} light_sensor=unavailable")
+                return 1
+            percent = lux_to_percent(lux, min_percent, max_percent)
+            target = max(1, min(max_brightness, round(max_brightness * percent / 100.0)))
+            print(
+                f"device={device.name} lux={lux:.2f} target={target}/{max_brightness} "
+                f"({percent:.1f}%) current={current}/{max_brightness}"
+            )
+            return 0
+
+        while running:
+            try:
+                lux = client.read_lux()
+                if lux is not None:
+                    current = read_int(device / "brightness")
+                    now = time.monotonic()
+                    if (
+                        last_written is not None
+                        and abs(current - last_written) > max(2, round(max_brightness * 0.015))
+                    ):
+                        paused_until = now + override_hold
+                        last_written = current
+                    if now >= paused_until:
+                        target_percent = lux_to_percent(lux, min_percent, max_percent)
+                        current_percent = (current / max_brightness) * 100.0
+                        if last_written is None or abs(target_percent - current_percent) >= hysteresis:
+                            target = max(1, min(max_brightness, round(max_brightness * target_percent / 100.0)))
+                            last_written = ramp_brightness(device, current, target)
+            except Exception as error:
+                print(f"caihong-auto-brightness: {error}", file=sys.stderr, flush=True)
+            if args.once:
+                break
+            time.sleep(poll_interval)
+    finally:
+        client.release()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

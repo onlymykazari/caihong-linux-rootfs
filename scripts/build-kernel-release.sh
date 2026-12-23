@@ -60,6 +60,14 @@ if ! grep -Eq '^CONFIG_LSM="([^"]*,)?landlock(,[^"]*)?"$' "$kernel_out/.config";
 	echo "kernel configuration CONFIG_LSM does not enable landlock" >&2
 	exit 1
 fi
+for setting in \
+	CONFIG_ANDROID_BINDER_IPC=y CONFIG_ANDROID_BINDERFS=y \
+	CONFIG_PSI=y CONFIG_USER_NS=y; do
+	grep -qx "$setting" "$kernel_out/.config" || {
+		echo "kernel configuration missing Android container requirement: $setting" >&2
+		exit 1
+	}
+done
 
 make -C "$linux_dir" O="$kernel_out" ARCH=arm64 \
 	CROSS_COMPILE="$cross_compile" \

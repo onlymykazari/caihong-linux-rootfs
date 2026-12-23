@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Caihong Hardware Control
+Comment=Manage Denial session mode, Droidloom, battery, keyboard, flashlight, hotspot, NPU and boot slot
+Exec=/usr/local/bin/caihong-control
+Icon=preferences-system
+Terminal=true
+Categories=Settings;System;
+Keywords=caihong;oneplus;denial;droidloom;battery;charge;flashlight;android;keyboard;

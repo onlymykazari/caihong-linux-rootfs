@@ -106,8 +106,8 @@ if [[ $command == cleanup ]]; then
 	exit 0
 fi
 
-[[ $distribution == archlinuxarm || $distribution == armada || $distribution == omarchy ]] || \
-	fail "distribution must be archlinuxarm, armada or omarchy"
+[[ $distribution == archlinuxarm || $distribution == armada || $distribution == omarchy || $distribution == denial ]] || \
+	fail "distribution must be archlinuxarm, armada, omarchy or denial"
 if [[ -f $root/$ready_marker ]] && [[ $(<"$root/$ready_marker") == "$distribution" ]]; then
 	mount_api
 	exit 0
@@ -126,7 +126,7 @@ cleanup_on_error()
 trap cleanup_on_error EXIT HUP INT TERM
 
 case $distribution in
-	archlinuxarm|omarchy)
+	archlinuxarm|omarchy|denial)
 		command -v curl >/dev/null 2>&1 || fail "missing host tool: curl"
 		mkdir -p "$(dirname -- "$arch_archive")"
 		if [[ ! -f $arch_archive ]]; then

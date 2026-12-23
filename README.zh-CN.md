@@ -68,6 +68,14 @@ root=PARTLABEL=linux rootfstype=ext4 rootwait rw
 - `caihong-omarchy-rootfs-<kernel-release>.ext4.sparse.img.zst`：基于 Omarchy 4
   （Hyprland + Quickshell + `greetd`）与官方 AArch64 镜像源（`arm-stable-mirror.omarchy.org`
   / `pkgs.omarchy.org/stable/aarch64`）构建的可直刷 ext4 sparse rootfs 镜像。
+- `caihong-platform-denial-<version>-1-aarch64.pkg.tar.zst`：Denial（AArch64）
+  专用原生平台包，完全移除 KDE/Plasma 依赖与 KWin 专属脚本，保留全部 Caihong 硬件底座，
+  并包含 `qcom-battmgr-bat` 旁路停充 udev 规则与按需 Droidloom 管理助手。
+- `caihong-denial-rootfs-<kernel-release>.ext4.sparse.img.zst`：基于 Arch Linux ARM
+  与官方签名 `[denial]` 仓库（`packages.denialwm.org/arch/$arch`）构建的无 KDE 可直刷
+  ext4 sparse rootfs 镜像。默认以 `mobile` 平板触控模式启动（通过 `/etc/denial/caihong-session.env`
+  或 `caihong-control` 切换 `mobile` / `desktop` 及 Vulkan / GLES 回退）；默认不预装
+  Droidloom，用户可按需通过 `sudo caihong-droidloom install` 安装。
 
 两种平台包都声明音频、传感器、Qt 图形界面及 PipeWire 相机插件的运行依赖，
 由 pacman／DNF 安装；设备固件、前后摄全分辨率与合并像素模式的 BPS 表、
@@ -273,8 +281,10 @@ root 权限。
 | `caihong-switch-to-android.desktop` | Plasma 应用菜单中的“切换到 Android”入口，通过 polkit 执行 `caihong-slot android --reboot`。 |
 | `caihong-toolbox` | 从应用菜单打开 Caihong 图形设置工具。硬件修改经其 D-Bus/Polkit 后台执行；后台不启用为开机服务。 |
 | `caihong-wifi-regdom` | 开机联网前按 `/etc/caihong-wifi-regdom.conf`（默认 `CN`）设置 `iw reg set`，解决 `ath12k` BDF 缺失国家码导致的 5 GHz 被动扫描问题。 |
-| `caihong-control` | （仅 Omarchy 镜像）基于 `gum` 的终端/启动器硬件控制菜单，整合电池阈值/停充、自动亮度、手电筒、热点、键盘模式、NPU 状态与切回 Android。 |
-| `caihong-auto-brightness` | （仅 Omarchy 镜像）基于原厂 11 点 lux-亮度曲线的轻量自动亮度守护进程，手动调光后自动暂停 5 分钟避免抢控制权。 |
+| `caihong-control` | （Omarchy / Denial 镜像）基于 `gum` 的终端/启动器硬件控制菜单，整合电池阈值/停充、自动亮度、手电筒、热点、键盘模式、NPU 状态与切回 Android；Denial 版另含会话模式（`mobile`/`desktop`/Vulkan 回退）切换与 Droidloom 按需管理入口。 |
+| `caihong-auto-brightness` | （Omarchy / Denial 镜像）基于原厂 11 点 lux-亮度曲线的轻量自动亮度守护进程，手动调光后自动暂停 5 分钟避免抢控制权。 |
+| `caihong-denial-session` | （仅 Denial 镜像）由 `greetd` 调用的会话启动器，读取 `/etc/denial/caihong-session.env`（默认 `DENIAL_SHELL_PROFILE=mobile`）并注入 Wayland/输入法环境变量。 |
+| `caihong-droidloom` | （仅 Denial 镜像）Droidloom 按需管理工具（`status` / `install [--gapps]` / `uninstall [--purge-data]`）；内核已强制校验经典 Binder 支持，基础镜像不预装无签名的 Droidloom 包。 |
 
 首次登录后，Plasma 面板会添加一个**手电筒**小程序，包含后置手电筒开关和亮度
 滑块。该小程序安装在系统目录中，因此也可以在**添加部件**中找到。每个用户只会
@@ -426,6 +436,16 @@ sudo -E env CHROOT_TOOL=chroot MODULE_TREE="$PWD/modules-current" \
   OUTPUT_FORMAT=ext4 SPARSE_IMAGE=1 \
   scripts/package-omarchy-rootfs.sh \
   "release/caihong-omarchy-rootfs-$(cat release/KERNEL_RELEASE).ext4.sparse.img"
+```
+
+构建 Denial（AArch64，默认 `mobile` 模式，无 KDE，不预装 Droidloom）平台包与 rootfs 镜像：
+
+```sh
+sudo -E env DISTRIBUTION=denial scripts/build-caihong-platform-package.sh release
+sudo -E env CHROOT_TOOL=chroot MODULE_TREE="$PWD/modules-current" \
+  OUTPUT_FORMAT=ext4 SPARSE_IMAGE=1 \
+  scripts/package-denial-rootfs.sh \
+  "release/caihong-denial-rootfs-$(cat release/KERNEL_RELEASE).ext4.sparse.img"
 ```
 
 GitHub Actions 使用原生 AArch64 构建，并在不同运行之间保存 ccache。每个

@@ -38,4 +38,16 @@ RUNTIME_PACKAGES = {
         'pipewire', 'pipewire-audio', 'pipewire-pulse', 'pipewire-libcamera',
         'wireplumber', 'gst-plugin-pipewire', 'iio-sensor-proxy', 'v4l-utils',
     ),
+    'denial': (
+        'bash', 'coreutils', 'findutils', 'systemd', 'util-linux', 'kmod',
+        'glibc', 'openssl', 'bluez', 'bluez-utils', 'networkmanager',
+        'python', 'python-gobject', 'qt6-base', 'exiv2', 'libva', 'libdrm', 'libyaml',
+        'libevent', 'libjpeg-turbo', 'libtiff', 'gnutls', 'gstreamer',
+        'gst-plugins-base', 'libqmi', 'libqrtr-glib', 'protobuf-c',
+        'e2fsprogs', 'libgudev', 'libunwind', 'hostapd', 'dnsmasq',
+        'nftables', 'iw', 'iproute2', 'polkit', 'upower', 'rtkit',
+        'wireless-regdb', 'alsa-utils', 'alsa-ucm-conf',
+        'pipewire', 'pipewire-audio', 'pipewire-pulse', 'pipewire-libcamera',
+        'wireplumber', 'gst-plugin-pipewire', 'iio-sensor-proxy', 'v4l-utils',
+    ),
 }

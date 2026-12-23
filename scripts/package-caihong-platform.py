@@ -33,10 +33,15 @@ def pacman_package(stage, output, version, distribution='archlinuxarm'):
         dependencies.append(f'libcrypto.so={crypto.group(1)}-64')
     size = sum(path.lstat().st_size for path in (stage / 'usr').rglob('*')
                if path.is_file() or path.is_symlink())
-    pkgname = 'caihong-platform-omarchy' if distribution == 'omarchy' else 'caihong-platform'
-    pkgdesc = ('Caihong device support including NPU runtime for Omarchy'
-               if distribution == 'omarchy'
-               else 'Caihong device support including NPU runtime')
+    if distribution == 'omarchy':
+        pkgname = 'caihong-platform-omarchy'
+        pkgdesc = 'Caihong device support including NPU runtime for Omarchy'
+    elif distribution == 'denial':
+        pkgname = 'caihong-platform-denial'
+        pkgdesc = 'Caihong device support including NPU runtime for Denial'
+    else:
+        pkgname = 'caihong-platform'
+        pkgdesc = 'Caihong device support including NPU runtime'
     records = [f'pkgname = {pkgname}', f'pkgbase = {pkgname}',
                f'pkgver = {version}-1', f'pkgdesc = {pkgdesc}',
                'url = https://github.com/Osilvfe/caihong-linux-rootfs',
@@ -44,11 +49,12 @@ def pacman_package(stage, output, version, distribution='archlinuxarm'):
                f'size = {size}', 'arch = aarch64', 'license = LicenseRef-Caihong-Bundle']
     records.extend(f'depend = {name}' for name in dependencies)
     components = dict(COMPONENTS)
-    if distribution == 'omarchy':
+    if distribution in ('omarchy', 'denial'):
         components.pop('plasma-camera', None)
         records.extend((f'provides = caihong-platform={version}',
-                        'conflict = caihong-platform',
-                        f'provides = omarchy-power-profiles-daemon={COMPONENTS["power-profiles-daemon"]}',
+                        'conflict = caihong-platform'))
+    if distribution == 'omarchy':
+        records.extend((f'provides = omarchy-power-profiles-daemon={COMPONENTS["power-profiles-daemon"]}',
                         'conflict = omarchy-power-profiles-daemon',
                         'replaces = omarchy-power-profiles-daemon'))
     for name, provided_version in components.items():
@@ -153,7 +159,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('stage', type=Path)
     parser.add_argument('release', type=Path)
-    parser.add_argument('--distribution', choices=('archlinuxarm', 'armada', 'omarchy'), required=True)
+    parser.add_argument('--distribution', choices=('archlinuxarm', 'armada', 'omarchy', 'denial'), required=True)
     parser.add_argument('--version', required=True)
     arguments = parser.parse_args()
     stage = arguments.stage.resolve()
@@ -198,6 +204,10 @@ def main():
         output = release / f'caihong-platform-omarchy-{version}-1-aarch64.pkg.tar.zst'
         pointer = 'CAIHONG_PLATFORM_PACKAGE_OMARCHY'
         build = lambda s, o, v: pacman_package(s, o, v, 'omarchy')
+    elif arguments.distribution == 'denial':
+        output = release / f'caihong-platform-denial-{version}-1-aarch64.pkg.tar.zst'
+        pointer = 'CAIHONG_PLATFORM_PACKAGE_DENIAL'
+        build = lambda s, o, v: pacman_package(s, o, v, 'denial')
     else:
         output = release / f'caihong-platform-{version}-1.aarch64.rpm'
         pointer = 'CAIHONG_PLATFORM_PACKAGE_ARMADA'

@@ -186,7 +186,7 @@ def write_release_notes(
     )
     if not platform_package:
         raise RuntimeError("release notes require the native platform package including NPU")
-    if distribution in ("archlinuxarm", "omarchy"):
+    if distribution in ("archlinuxarm", "omarchy", "denial"):
         if not pacman_package:
             raise RuntimeError(f"{distribution} release notes require a pacman kernel package")
         update_instructions = f"""```sh
@@ -311,7 +311,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--release-dir", type=Path, required=True)
     parser.add_argument(
-        "--distribution", choices=("archlinuxarm", "armada", "omarchy"), required=True
+        "--distribution", choices=("archlinuxarm", "armada", "omarchy", "denial"), required=True
     )
     parser.add_argument("--rootfs", type=Path, required=True)
     parser.add_argument("--dependencies", type=Path, required=True)
@@ -362,10 +362,11 @@ def main() -> int:
         "archlinuxarm": "CAIHONG_PLATFORM_PACKAGE_ARCHLINUXARM",
         "armada": "CAIHONG_PLATFORM_PACKAGE_ARMADA",
         "omarchy": "CAIHONG_PLATFORM_PACKAGE_OMARCHY",
+        "denial": "CAIHONG_PLATFORM_PACKAGE_DENIAL",
     }
     platform_pointer = package_pointers[args.distribution]
     platform_package = resolve_package_pointer(release_dir, platform_pointer)
-    if args.distribution in ("archlinuxarm", "omarchy"):
+    if args.distribution in ("archlinuxarm", "omarchy", "denial"):
         names.append(kernel_package_name)
     else:
         names.append(rpm_package_name)
@@ -418,7 +419,7 @@ def main() -> int:
         },
         "dependencies": dependencies,
     }
-    if args.distribution in ("archlinuxarm", "omarchy"):
+    if args.distribution in ("archlinuxarm", "omarchy", "denial"):
         manifest["pacman_package"] = {
             "name": kernel_package_name,
             "bytes": kernel_package.stat().st_size,

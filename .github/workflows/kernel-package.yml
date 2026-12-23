@@ -11,6 +11,7 @@ on:
         options:
           - kernel-only
           - kernel-and-omarchy
+          - kernel-and-denial
           - all
 
 permissions:
@@ -83,11 +84,19 @@ jobs:
               sudo chown -R "$USER:$USER" release
               scripts/verify-caihong-update-packages.sh --distribution omarchy release
               ;;
+            kernel-and-denial)
+              sudo -E env PATH="$PATH" \
+                DISTRIBUTION=denial scripts/build-caihong-platform-package.sh release
+              sudo chown -R "$USER:$USER" release
+              scripts/verify-caihong-update-packages.sh --distribution denial release
+              ;;
             all)
               sudo -E env PATH="$PATH" \
                 DISTRIBUTION=archlinuxarm scripts/build-caihong-platform-package.sh release
               sudo -E env PATH="$PATH" \
                 DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
+              sudo -E env PATH="$PATH" \
+                DISTRIBUTION=denial scripts/build-caihong-platform-package.sh release
               sudo -E env PATH="$PATH" \
                 DISTRIBUTION=armada LIBDIR=lib64 \
                 scripts/build-caihong-platform-package.sh release

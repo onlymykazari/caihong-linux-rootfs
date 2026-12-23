@@ -9,7 +9,8 @@ from platform_runtime import RUNTIME_PACKAGES
 PROJECT = Path(__file__).resolve().parents[1]
 
 
-OMARCHY_EXCLUDED_PATHS = (
+NON_KDE_ARCH_DISTRIBUTIONS = ('omarchy', 'denial')
+NON_KDE_EXCLUDED_PATHS = (
     'etc/systemd/system/caihong-clean-pogo-kde.service',
     'etc/systemd/system/caihong-fix-kwin-brightness.service',
     'etc/systemd/user/caihong-display-input.service',
@@ -21,6 +22,12 @@ OMARCHY_EXCLUDED_PATHS = (
     'usr/local/sbin/caihong-fix-kwin-brightness',
     'usr/local/sbin/caihong-flashlight-panel',
 )
+OMARCHY_EXCLUDED_PATHS = NON_KDE_EXCLUDED_PATHS
+FORBIDDEN_NON_KDE_DEPS = (
+    'kirigami', 'kirigami-addons', 'kconfig', 'kcoreaddons', 'ki18n',
+    'kscreen', 'kdialog', 'pyside6', 'plasma-login-manager',
+    'plasma-camera', 'sddm', 'sddm-kcm',
+)
 
 
 def source_paths(project, distribution):
@@ -30,6 +37,8 @@ def source_paths(project, distribution):
         overlays.append(project / 'rootfs/armada')
     elif distribution == 'omarchy':
         overlays.append(project / 'rootfs/omarchy')
+    elif distribution == 'denial':
+        overlays.append(project / 'rootfs/denial')
     ucm = 'usr/share/alsa/ucm2/conf.d/sm8650/SM8650-MTP.conf'
     for overlay in overlays:
         if not overlay.is_dir():
@@ -40,8 +49,8 @@ def source_paths(project, distribution):
             relative = path.relative_to(overlay).as_posix()
             if distribution == 'armada' and relative == 'etc/sudoers.d/10-alarm':
                 continue
-            if distribution == 'omarchy' and (
-                relative in OMARCHY_EXCLUDED_PATHS or relative.startswith('usr/share/plasma/')
+            if distribution in NON_KDE_ARCH_DISTRIBUTIONS and (
+                relative in NON_KDE_EXCLUDED_PATHS or relative.startswith('usr/share/plasma/')
             ):
                 continue
             if relative.startswith('etc/') or relative == ucm:
@@ -60,7 +69,7 @@ def source_paths(project, distribution):
 
 
 def verify_dependencies(metadata, distribution):
-    if distribution in ('archlinuxarm', 'omarchy'):
+    if distribution in ('archlinuxarm', 'omarchy', 'denial'):
         dependencies = {line.removeprefix('depend = ').split()[0]
                         for line in metadata.splitlines() if line.startswith('depend = ')}
     else:
@@ -68,6 +77,13 @@ def verify_dependencies(metadata, distribution):
     missing = set(RUNTIME_PACKAGES[distribution]) - dependencies
     if missing:
         raise ValueError(f'{distribution} platform package is missing runtime dependencies: {sorted(missing)}')
+    if distribution in NON_KDE_ARCH_DISTRIBUTIONS:
+        kde_deps = sorted(
+            dep for dep in dependencies
+            if dep in FORBIDDEN_NON_KDE_DEPS or dep.startswith(('plasma-', 'kwin', 'kf6-'))
+        )
+        if kde_deps:
+            raise ValueError(f'{distribution} platform package must not depend on KDE/Plasma packages: {kde_deps}')
 
 
 def read_archive(package, action, *members):
@@ -94,18 +110,23 @@ def verify(release, distribution, libdir, suffix):
         raise ValueError(f'incorrect NPU layout in {package.name}')
     listing = {path.removeprefix('./').rstrip('/')
                for path in read_archive(package, '-tf').splitlines()}
-    if distribution in ('archlinuxarm', 'omarchy'):
-        expected_pkgname = 'caihong-platform-omarchy' if distribution == 'omarchy' else 'caihong-platform'
+    if distribution in ('archlinuxarm', 'omarchy', 'denial'):
+        expected_pkgname = ('caihong-platform' if distribution == 'archlinuxarm'
+                            else f'caihong-platform-{distribution}')
         metadata = subprocess.check_output(['bsdtar', '-xOf', str(package), '.PKGINFO'], text=True)
         if f'pkgname = {expected_pkgname}\n' not in metadata or 'arch = aarch64\n' not in metadata:
             raise ValueError('invalid pacman platform metadata')
         if not {'.INSTALL', '.MTREE'} <= listing:
             raise ValueError('missing native pacman install hooks')
-        if distribution == 'omarchy':
+        if distribution in NON_KDE_ARCH_DISTRIBUTIONS:
             if 'conflict = sddm\n' in metadata:
-                raise ValueError('omarchy platform package must not conflict with sddm')
+                raise ValueError(f'{distribution} platform package must not conflict with sddm')
+        if distribution == 'omarchy':
             if 'provides = omarchy-power-profiles-daemon=0.30\n' not in metadata:
                 raise ValueError('omarchy platform package must provide omarchy-power-profiles-daemon')
+        if distribution == 'denial':
+            if 'provides = omarchy-power-profiles-daemon' in metadata:
+                raise ValueError('denial platform package must not provide omarchy-power-profiles-daemon')
         verify_dependencies(metadata, distribution)
     else:
         metadata = subprocess.check_output(['rpm', '-qp', '--queryformat', '%{NAME} %{ARCH}', str(package)], text=True)
@@ -164,7 +185,7 @@ def verify(release, distribution, libdir, suffix):
         'usr/share/doc/caihong-npu/SOURCE.md',
         'usr/lib/udev/rules.d/99-caihong-fastrpc.rules',
     }
-    if distribution != 'omarchy':
+    if distribution not in NON_KDE_ARCH_DISTRIBUTIONS:
         required.update((
             'usr/share/caihong/toolbox-build-info',
             'usr/share/caihong/plasma-camera-build-info',
@@ -195,7 +216,7 @@ def verify(release, distribution, libdir, suffix):
         raise ValueError(f'{package.name} is missing: {sorted(missing)}')
     if 'usr/libexec/caihong-platform/install-caihong-platform' in listing:
         raise ValueError('obsolete tar installer is still packaged')
-    if distribution == 'omarchy':
+    if distribution in NON_KDE_ARCH_DISTRIBUTIONS:
         forbidden = {
             'usr/bin/plasma-camera',
             'usr/bin/caihong-toolbox',
@@ -215,7 +236,7 @@ def main():
     parser.add_argument('release', type=Path)
     parser.add_argument(
         '--distribution',
-        choices=('all', 'archlinuxarm', 'armada', 'omarchy'),
+        choices=('all', 'archlinuxarm', 'armada', 'omarchy', 'denial'),
         default='all',
     )
     arguments = parser.parse_args()
@@ -228,6 +249,11 @@ def main():
         and (arguments.release / 'CAIHONG_PLATFORM_PACKAGE_OMARCHY').is_file()
     ):
         verify(arguments.release, 'omarchy', 'lib', '-aarch64.pkg.tar.zst')
+    if arguments.distribution == 'denial' or (
+        arguments.distribution == 'all'
+        and (arguments.release / 'CAIHONG_PLATFORM_PACKAGE_DENIAL').is_file()
+    ):
+        verify(arguments.release, 'denial', 'lib', '-aarch64.pkg.tar.zst')
 
 
 if __name__ == '__main__':

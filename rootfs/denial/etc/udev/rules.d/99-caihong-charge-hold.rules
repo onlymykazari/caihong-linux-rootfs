@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Allow desktop users in wheel to toggle Qualcomm bypass charging used by
+# deniald::charge_hold without Permission denied errors.
+ACTION=="add|change", SUBSYSTEM=="power_supply", KERNEL=="qcom-battmgr-bat", RUN+="/bin/chgrp wheel /sys/class/power_supply/qcom-battmgr-bat/charge_behaviour", RUN+="/bin/chmod 0664 /sys/class/power_supply/qcom-battmgr-bat/charge_behaviour"

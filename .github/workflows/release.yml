@@ -23,6 +23,7 @@ on:
         options:
           - all
           - omarchy
+          - denial
           - archlinuxarm
           - armada
 
@@ -92,8 +93,9 @@ jobs:
           SELECTED_DISTRIBUTIONS: ${{ inputs.distributions || 'all' }}
         run: |
           case "$SELECTED_DISTRIBUTIONS" in
-            all) distributions_json='["archlinuxarm","armada","omarchy"]' ;;
+            all) distributions_json='["archlinuxarm","armada","omarchy","denial"]' ;;
             omarchy) distributions_json='["omarchy"]' ;;
+            denial) distributions_json='["denial"]' ;;
             archlinuxarm) distributions_json='["archlinuxarm"]' ;;
             armada) distributions_json='["armada"]' ;;
             *) echo "unsupported distributions selection: $SELECTED_DISTRIBUTIONS" >&2; exit 2 ;;
@@ -110,6 +112,10 @@ jobs:
           if [[ $SELECTED_DISTRIBUTIONS == all || $SELECTED_DISTRIBUTIONS == omarchy ]]; then
             sudo -E env PATH="$PATH" \
               DISTRIBUTION=omarchy scripts/build-caihong-platform-package.sh release
+          fi
+          if [[ $SELECTED_DISTRIBUTIONS == all || $SELECTED_DISTRIBUTIONS == denial ]]; then
+            sudo -E env PATH="$PATH" \
+              DISTRIBUTION=denial scripts/build-caihong-platform-package.sh release
           fi
           if [[ $SELECTED_DISTRIBUTIONS == all || $SELECTED_DISTRIBUTIONS == armada ]]; then
             sudo -E env PATH="$PATH" \
@@ -199,6 +205,16 @@ jobs:
           key: omarchy-${{ runner.os }}-${{ hashFiles('config/dependencies.env', 'config/omarchy.env', 'scripts/package-omarchy-rootfs.sh') }}
           restore-keys: omarchy-${{ runner.os }}-
 
+      - name: Restore Denial package downloads
+        if: matrix.distribution == 'denial'
+        uses: actions/cache@v4
+        with:
+          path: |
+            downloads
+            build/denial-pacman-cache
+          key: denial-${{ runner.os }}-${{ hashFiles('config/dependencies.env', 'config/denial.env', 'scripts/package-denial-rootfs.sh') }}
+          restore-keys: denial-${{ runner.os }}-
+
       - name: Install Armada dependencies
         if: matrix.distribution == 'armada'
         run: |
@@ -281,6 +297,22 @@ jobs:
             "release/caihong-omarchy-rootfs-$kernel_release.ext4.sparse.img"
           sudo chown -R "$USER:$USER" release build/omarchy-pacman-cache downloads
 
+      - name: Build Denial rootfs
+        if: matrix.distribution == 'denial'
+        run: |
+          kernel_release=$(cat release/KERNEL_RELEASE)
+          sudo -E env \
+            CHROOT_TOOL=chroot \
+            KERNEL_PACKAGE="$PWD/release/$(cat release/LINUX_CAIHONG_PACKAGE)" \
+            CAIHONG_PLATFORM_PACKAGE="$PWD/release/$(cat release/CAIHONG_PLATFORM_PACKAGE_DENIAL)" \
+            MODULE_TREE="$PWD/modules-current" \
+            OUTPUT_FORMAT=ext4 \
+            SPARSE_IMAGE=1 \
+            USE_PROXY=0 \
+            scripts/package-denial-rootfs.sh \
+            "release/caihong-denial-rootfs-$kernel_release.ext4.sparse.img"
+          sudo chown -R "$USER:$USER" release build/denial-pacman-cache downloads
+
       - name: Upload rootfs handoff
         uses: actions/upload-artifact@v4
         with:
@@ -335,6 +367,13 @@ jobs:
           name: caihong-rootfs-omarchy-${{ github.run_id }}-${{ github.run_attempt }}
           path: release
 
+      - name: Download Denial rootfs
+        if: contains(needs.build-kernel.outputs.distributions_json, '"denial"')
+        uses: actions/download-artifact@v4
+        with:
+          name: caihong-rootfs-denial-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release
+
       - name: Restore rootfs permissions
         run: chmod -R u+rwX release
 
@@ -380,6 +419,20 @@ jobs:
             --manifest release/omarchy-release-manifest.json \
             --checksums release/SHA256SUMS.omarchy
 
+      - name: Prepare Denial release assets
+        if: contains(needs.build-kernel.outputs.distributions_json, '"denial"')
+        run: |
+          kernel_release=$(cat release/KERNEL_RELEASE)
+          scripts/prepare-release-assets.py \
+            --release-dir release \
+            --distribution denial \
+            --rootfs "release/caihong-denial-rootfs-$kernel_release.ext4.sparse.img" \
+            --dependencies build/dependencies.resolved.env \
+            --assets release/denial-assets \
+            --notes release/DENIAL_NOTES.md \
+            --manifest release/denial-release-manifest.json \
+            --checksums release/SHA256SUMS.denial
+
       - name: Assemble publishable release assets
         env:
           DISTRIBUTIONS_JSON: ${{ needs.build-kernel.outputs.distributions_json }}
@@ -387,7 +440,7 @@ jobs:
           set -euo pipefail
           rm -rf release/assets
           mkdir -p release/assets
-          for extra_dir in release/arch-assets release/armada-assets release/omarchy-assets; do
+          for extra_dir in release/arch-assets release/armada-assets release/omarchy-assets release/denial-assets; do
             [[ -d $extra_dir ]] || continue
             for source in "$extra_dir"/*; do
               target=release/assets/${source##*/}
@@ -412,10 +465,12 @@ jobs:
           arch_rootfs=(release/assets/caihong-rootfs-*.ext4.sparse.img.zst*)
           armada_rootfs=(release/assets/caihong-armada-rootfs-*.ext4.sparse.img.zst*)
           omarchy_rootfs=(release/assets/caihong-omarchy-rootfs-*.ext4.sparse.img.zst*)
+          denial_rootfs=(release/assets/caihong-denial-rootfs-*.ext4.sparse.img.zst*)
           pacman=(release/assets/linux-caihong-*-aarch64.pkg.tar.zst)
           rpm=(release/assets/linux-caihong-*-1.aarch64.rpm)
           platform_pacman=(release/assets/caihong-platform-[0-9]*-aarch64.pkg.tar.zst)
           platform_omarchy=(release/assets/caihong-platform-omarchy-*-aarch64.pkg.tar.zst)
+          platform_denial=(release/assets/caihong-platform-denial-*-aarch64.pkg.tar.zst)
           platform_rpm=(release/assets/caihong-platform-*-1.aarch64.rpm)
           (( ${#boot[@]} == 2 ))
           if [[ $DISTRIBUTIONS_JSON == *'"archlinuxarm"'* ]]; then
@@ -433,12 +488,18 @@ jobs:
             (( ${#pacman[@]} == 1 ))
             (( ${#platform_omarchy[@]} == 1 ))
           fi
+          if [[ $DISTRIBUTIONS_JSON == *'"denial"'* ]]; then
+            (( ${#denial_rootfs[@]} >= 1 ))
+            (( ${#pacman[@]} == 1 ))
+            (( ${#platform_denial[@]} == 1 ))
+          fi
           for asset in release/assets/*; do
             case ${asset##*/} in
               caihong-boot-*.img|\
               caihong-rootfs-*.ext4.sparse.img.zst*|\
               caihong-armada-rootfs-*.ext4.sparse.img.zst*|\
               caihong-omarchy-rootfs-*.ext4.sparse.img.zst*|\
+              caihong-denial-rootfs-*.ext4.sparse.img.zst*|\
               linux-caihong-*-aarch64.pkg.tar.zst|\
               linux-caihong-*-1.aarch64.rpm|\
               caihong-platform-*-aarch64.pkg.tar.zst|\
@@ -458,6 +519,10 @@ jobs:
           if [[ -f release/OMARCHY_NOTES.md ]]; then
             printf '\n%s\n\n' '## Omarchy' >> release/RELEASE_NOTES.md
             cat release/OMARCHY_NOTES.md >> release/RELEASE_NOTES.md
+          fi
+          if [[ -f release/DENIAL_NOTES.md ]]; then
+            printf '\n%s\n\n' '## Denial' >> release/RELEASE_NOTES.md
+            cat release/DENIAL_NOTES.md >> release/RELEASE_NOTES.md
           fi
           if [[ -f release/ARMADA_NOTES.md ]]; then
             printf '\n%s\n\n' '## Armada' >> release/RELEASE_NOTES.md
@@ -504,7 +569,7 @@ jobs:
             done
             while IFS= read -r asset; do
               case "$asset" in
-                caihong-boot-*|caihong-rootfs-*|caihong-armada-rootfs-*|caihong-omarchy-rootfs-*|linux-caihong-*|caihong-platform-*|caihong-npu-*|caihong-armada-release-manifest.json|arch-release-manifest.json|armada-release-manifest.json|omarchy-release-manifest.json|SHA256SUMS.arch|SHA256SUMS.armada|SHA256SUMS.omarchy|ARMADA_NOTES.md|OMARCHY_NOTES.md)
+                caihong-boot-*|caihong-rootfs-*|caihong-armada-rootfs-*|caihong-omarchy-rootfs-*|caihong-denial-rootfs-*|linux-caihong-*|caihong-platform-*|caihong-npu-*|caihong-armada-release-manifest.json|arch-release-manifest.json|armada-release-manifest.json|omarchy-release-manifest.json|denial-release-manifest.json|SHA256SUMS.arch|SHA256SUMS.armada|SHA256SUMS.omarchy|SHA256SUMS.denial|ARMADA_NOTES.md|OMARCHY_NOTES.md|DENIAL_NOTES.md)
                   if [[ -z ${current_assets[$asset]+present} ]]; then
                     gh release delete-asset "$tag" "$asset" --yes
                   fi

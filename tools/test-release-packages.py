@@ -19,6 +19,7 @@ class ReleasePackageTests(unittest.TestCase):
             for distribution, suffix, manager in (
                 ('archlinuxarm', '-aarch64.pkg.tar.zst', 'pacman'),
                 ('omarchy', '-aarch64.pkg.tar.zst', 'pacman'),
+                ('denial', '-aarch64.pkg.tar.zst', 'pacman'),
                 ('armada', '-1.aarch64.rpm', 'dnf'),
             ):
                 with self.subTest(distribution=distribution):

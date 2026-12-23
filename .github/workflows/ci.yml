@@ -21,8 +21,9 @@ jobs:
             packaging/linux-caihong/install-current-slot \
             packaging/linux-caihong/linux-caihong.install \
             config/armada.env \
-            config/omarchy.env
-          python3 -m compileall -q scripts rootfs/omarchy/usr/local/sbin/caihong-auto-brightness
+            config/omarchy.env \
+            config/denial.env
+          python3 -m compileall -q scripts rootfs/omarchy/usr/local/sbin/caihong-auto-brightness rootfs/denial/usr/local/sbin/caihong-auto-brightness
           python3 tools/test-rootfs-camera-policy.py
           python3 tools/test-platform-payload.py
           python3 tools/test-platform-manifest.py
@@ -39,6 +40,7 @@ jobs:
           python3 tools/test-install-caihong-modules.py
           python3 tools/test-install-caihong-vaapi-rootfs.py
           python3 tools/test-omarchy-platform.py
+          python3 tools/test-denial-platform.py
           node --test tools/test-release-artifacts.mjs
           shellcheck -x \
             scripts/build-boot-v2.sh \
@@ -64,9 +66,11 @@ jobs:
             scripts/package-archlinuxarm-rootfs.sh \
             scripts/package-armada-rootfs.sh \
             scripts/package-omarchy-rootfs.sh \
+            scripts/package-denial-rootfs.sh \
             scripts/verify-caihong-update-packages.sh \
             scripts/verify-armada-rootfs.sh \
             scripts/verify-omarchy-rootfs.sh \
+            scripts/verify-denial-rootfs.sh \
             packaging/linux-caihong/install-current-slot \
             packaging/caihong-platform/configure-platform \
             packaging/caihong-platform/switch-display-manager.sh \
@@ -81,11 +85,15 @@ jobs:
             rootfs/omarchy/usr/local/sbin/caihong-ensure-pacman-sandbox \
             rootfs/omarchy/etc/omarchy/hooks/pre-refresh-pacman.d/10-caihong-landlock.sh \
             rootfs/omarchy/usr/local/bin/caihong-control \
+            rootfs/denial/usr/local/bin/caihong-denial-session \
+            rootfs/denial/usr/local/bin/caihong-control \
+            rootfs/denial/usr/local/sbin/caihong-droidloom \
             scripts/ssc/install-rootfs.sh
           desktop-file-validate \
             rootfs/archlinuxarm/etc/xdg/autostart/caihong-flashlight-panel.desktop \
             rootfs/archlinuxarm/usr/share/applications/caihong-switch-to-android.desktop \
-            rootfs/omarchy/usr/share/applications/caihong-control.desktop
+            rootfs/omarchy/usr/share/applications/caihong-control.desktop \
+            rootfs/denial/usr/share/applications/caihong-control.desktop
       - name: Reject oversized repository objects
         run: |
           set -euo pipefail

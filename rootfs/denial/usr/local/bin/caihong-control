@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Interactive Denial hardware & session control menu for OnePlus Pad Pro / Pad 2 (caihong).
+set -euo pipefail
+
+session_env=${CAIHONG_DENIAL_SESSION_ENV:-/etc/denial/caihong-session.env}
+
+choose()
+{
+	local header=$1
+	shift
+	if command -v gum >/dev/null 2>&1; then
+		gum choose --header "$header" "$@"
+	else
+		printf '%s\n' "$header" >&2
+		local i=1 item
+		for item in "$@"; do
+			printf '  %d) %s\n' "$i" "$item" >&2
+			i=$((i + 1))
+		done
+		printf 'Select [1-%d]: ' "$#" >&2
+		local pick
+		read -r pick
+		if [[ $pick =~ ^[0-9]+$ ]] && (( pick >= 1 && pick <= $# )); then
+			printf '%s\n' "${!pick}"
+		fi
+	fi
+}
+
+pause_key()
+{
+	printf '\nPress Enter to continue...'
+	read -r _
+}
+
+is_single_system_userdata()
+{
+	local label=${CAIHONG_ROOT_PARTLABEL:-}
+	if [[ -z $label ]]; then
+		label=$(findmnt -n -o PARTLABEL / 2>/dev/null || true)
+	fi
+	if [[ -z $label && -r /proc/cmdline ]]; then
+		local -a tokens=()
+		local token
+		read -r -a tokens < /proc/cmdline || true
+		for token in "${tokens[@]}"; do
+			case "$token" in
+				root=PARTLABEL=*) label=${token#root=PARTLABEL=} ;;
+			esac
+		done
+	fi
+	[[ $label == userdata ]]
+}
+
+read_session_setting()
+{
+	local want_key=$1 default_val=$2
+	if [[ ! -r $session_env ]]; then
+		printf '%s\n' "$default_val"
+		return 0
+	fi
+	local value=$default_val
+	while IFS= read -r raw_line || [[ -n $raw_line ]]; do
+		local line=${raw_line%%#*}
+		line=${line#"${line%%[![:space:]]*}"}
+		line=${line%"${line##*[![:space:]]}"}
+		[[ -n $line && $line == *=* ]] || continue
+		local key=${line%%=*}
+		local val=${line#*=}
+		if [[ $key == "$want_key" ]]; then
+			value=$val
+		fi
+	done < "$session_env"
+	printf '%s\n' "$value"
+}
+
+write_session_env()
+{
+	local profile=$1 no_vulkan=$2 start_locked=$3
+	sudo tee "$session_env" >/dev/null <<EOF
+# SPDX-License-Identifier: GPL-2.0-only
+# Caihong Denial session configuration.
+DENIAL_SHELL_PROFILE=$profile
+DENIAL_NO_VULKAN=$no_vulkan
+DENIAL_START_LOCKED=$start_locked
+EOF
+	echo "Updated $session_env (profile=$profile, no_vulkan=$no_vulkan, start_locked=$start_locked)."
+}
+
+manage_denial_session()
+{
+	local profile no_vulkan start_locked choice
+	profile=$(read_session_setting DENIAL_SHELL_PROFILE mobile)
+	no_vulkan=$(read_session_setting DENIAL_NO_VULKAN 0)
+	start_locked=$(read_session_setting DENIAL_START_LOCKED 0)
+	echo "Current Denial session config ($session_env):"
+	echo "  DENIAL_SHELL_PROFILE=$profile"
+	echo "  DENIAL_NO_VULKAN=$no_vulkan"
+	echo "  DENIAL_START_LOCKED=$start_locked"
+	echo ""
+	choice=$(choose "Denial Session Mode" \
+		"Set mobile profile (tablet default)" \
+		"Set desktop profile" \
+		"Renderer: Vulkan (Stagecraft default)" \
+		"Renderer: GLES fallback (DENIAL_NO_VULKAN=1)" \
+		"Start locked: off" \
+		"Start locked: on" \
+		"Restart greetd now (ends current session)" \
+		"Back") || return 0
+	case "$choice" in
+		"Set mobile profile (tablet default)")
+			write_session_env mobile "$no_vulkan" "$start_locked" || true
+			pause_key
+			;;
+		"Set desktop profile")
+			write_session_env desktop "$no_vulkan" "$start_locked" || true
+			pause_key
+			;;
+		"Renderer: Vulkan (Stagecraft default)")
+			write_session_env "$profile" 0 "$start_locked" || true
+			pause_key
+			;;
+		"Renderer: GLES fallback (DENIAL_NO_VULKAN=1)")
+			write_session_env "$profile" 1 "$start_locked" || true
+			pause_key
+			;;
+		"Start locked: off")
+			write_session_env "$profile" "$no_vulkan" 0 || true
+			pause_key
+			;;
+		"Start locked: on")
+			write_session_env "$profile" "$no_vulkan" 1 || true
+			pause_key
+			;;
+		"Restart greetd now (ends current session)")
+			confirm=$(choose "Restart greetd and end the current session?" "Cancel" "Yes, restart greetd") || return 0
+			if [[ $confirm == "Yes, restart greetd" ]]; then
+				sudo systemctl restart greetd
+			fi
+			;;
+	esac
+}
+
+manage_droidloom()
+{
+	local choice confirm
+	choice=$(choose "Droidloom Android Support" \
+		"Status" \
+		"Install (without GApps, ~1.64 GiB)" \
+		"Install with GApps (~2.24 GiB)" \
+		"Uninstall (keep user data)" \
+		"Uninstall and purge user data" \
+		"Back") || return 0
+	case "$choice" in
+		"Status")
+			caihong-droidloom status || true
+			pause_key
+			;;
+		"Install (without GApps, ~1.64 GiB)")
+			sudo caihong-droidloom install || true
+			pause_key
+			;;
+		"Install with GApps (~2.24 GiB)")
+			sudo caihong-droidloom install --gapps || true
+			pause_key
+			;;
+		"Uninstall (keep user data)")
+			sudo caihong-droidloom uninstall || true
+			pause_key
+			;;
+		"Uninstall and purge user data")
+			confirm=$(choose "Delete all Droidloom Android user data?" "Cancel" "Yes, uninstall and purge") || return 0
+			if [[ $confirm == "Yes, uninstall and purge" ]]; then
+				sudo caihong-droidloom uninstall --purge-data || true
+				pause_key
+			fi
+			;;
+	esac
+}
+
+while true; do
+	menu_items=(
+		"Denial Session Mode"
+		"Droidloom Android Support"
+		"Battery & Charge Status"
+		"Set Charge Limit (75% - 80%)"
+		"Toggle Charge Bypass"
+		"Toggle Auto-Brightness Daemon"
+		"Toggle Rear Flashlight"
+		"Wi-Fi Hotspot Control"
+		"Keyboard Status & Mode"
+		"NPU Status"
+		"Boot Slot Status"
+	)
+	if ! is_single_system_userdata; then
+		menu_items+=("Reboot to Android")
+	fi
+	menu_items+=("Exit")
+
+	action=$(choose "Caihong Hardware Control (Denial / OnePlus Pad Pro)" "${menu_items[@]}") || break
+
+	case "$action" in
+		"Denial Session Mode")
+			manage_denial_session
+			;;
+		"Droidloom Android Support")
+			manage_droidloom
+			;;
+		"Battery & Charge Status")
+			caihong-charge status || true
+			pause_key
+			;;
+		"Set Charge Limit (75% - 80%)")
+			sudo caihong-charge limit 75 80 --save || true
+			pause_key
+			;;
+		"Toggle Charge Bypass")
+			state=$(choose "Charge Bypass" "on" "off" "Cancel") || continue
+			case "$state" in
+				on|off) sudo caihong-charge bypass "$state" || true; pause_key ;;
+			esac
+			;;
+		"Toggle Auto-Brightness Daemon")
+			if systemctl is-active --quiet caihong-auto-brightness.service; then
+				sudo systemctl disable --now caihong-auto-brightness.service || true
+				echo "Auto-brightness disabled."
+			else
+				sudo systemctl enable --now caihong-auto-brightness.service || true
+				echo "Auto-brightness enabled."
+			fi
+			pause_key
+			;;
+		"Toggle Rear Flashlight")
+			state=$(choose "Rear Flashlight" "on (40)" "on (100)" "off" "status" "Cancel") || continue
+			case "$state" in
+				"on (40)") sudo caihong-flashlight on 40 || true; pause_key ;;
+				"on (100)") sudo caihong-flashlight on 100 || true; pause_key ;;
+				off|status) sudo caihong-flashlight "$state" || true; pause_key ;;
+			esac
+			;;
+		"Wi-Fi Hotspot Control")
+			state=$(choose "Wi-Fi Hotspot" "status" "start" "stop" "Cancel") || continue
+			case "$state" in
+				status|start|stop) sudo caihong-hotspot "$state" || true; pause_key ;;
+			esac
+			;;
+		"Keyboard Status & Mode")
+			busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 GetStatus || true
+			mode=$(choose "Keyboard Action" "Standard F-keys first" "Media icons first" "Enable touchpad" "Disable touchpad" "Back") || continue
+			case "$mode" in
+				"Standard F-keys first")
+					sudo busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 SetMediaKeys b false || true
+					pause_key
+					;;
+				"Media icons first")
+					sudo busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 SetMediaKeys b true || true
+					pause_key
+					;;
+				"Enable touchpad")
+					sudo busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 SetTouchpad b true || true
+					pause_key
+					;;
+				"Disable touchpad")
+					sudo busctl call org.caihong.Keyboard1 /org/caihong/Keyboard1 org.caihong.Keyboard1 SetTouchpad b false || true
+					pause_key
+					;;
+			esac
+			;;
+		"NPU Status")
+			sudo caihong-npu-info || true
+			pause_key
+			;;
+		"Boot Slot Status")
+			sudo caihong-slot status || true
+			pause_key
+			;;
+		"Reboot to Android")
+			confirm=$(choose "Reboot to Android slot?" "Cancel" "Yes, reboot to Android") || continue
+			if [[ $confirm == "Yes, reboot to Android" ]]; then
+				sudo caihong-slot android --reboot
+			fi
+			;;
+		"Exit"|'')
+			break
+			;;
+	esac
+done

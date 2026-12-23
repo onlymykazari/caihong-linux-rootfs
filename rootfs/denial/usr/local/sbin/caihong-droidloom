@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# On-demand Droidloom management helper for Caihong Denial.
+# Droidloom is intentionally NOT preinstalled in the base Denial rootfs because
+# its upstream Arch repo is unsigned (SigLevel = Never) and ~1.6-2.2 GiB.
+set -Eeuo pipefail
+
+pacman_conf=${CAIHONG_PACMAN_CONF:-/etc/pacman.conf}
+droidloom_conf=${CAIHONG_DROIDLOOM_CONF:-/etc/pacman.d/caihong-droidloom.conf}
+kernel_config=${CAIHONG_KERNEL_CONFIG:-/proc/config.gz}
+data_dir=${CAIHONG_DROIDLOOM_DATA_DIR:-/var/lib/droidloom}
+sync_dir=${CAIHONG_PACMAN_SYNC_DIR:-/var/lib/pacman/sync}
+pacman_bin=${CAIHONG_PACMAN_BIN:-pacman}
+systemctl_bin=${CAIHONG_SYSTEMCTL_BIN:-systemctl}
+allow_nonroot=${CAIHONG_ALLOW_NONROOT:-0}
+repo_url=${DROIDLOOM_REPO_URL:-https://denialwm.github.io/droidloom/\$arch}
+cache_url=${DROIDLOOM_CACHE_URL:-https://github.com/denialwm/droidloom/releases/download/packages}
+include_line="Include = $droidloom_conf"
+
+usage()
+{
+	cat >&2 <<'EOF'
+Usage: caihong-droidloom <command> [options]
+
+Commands:
+  status                    Show kernel Binder, repo, package, and service state
+  install [--gapps]         Configure [droidloom] repo and install Droidloom (~1.64 GiB; ~2.24 GiB with --gapps)
+  uninstall [--purge-data]  Stop service, remove droidloom-* packages and repo config (keeps user data unless --purge-data)
+EOF
+}
+
+require_root()
+{
+	if [[ $allow_nonroot != 1 ]] && (( EUID != 0 )); then
+		echo "caihong-droidloom: must run as root (use sudo)" >&2
+		exit 1
+	fi
+}
+
+read_kernel_config()
+{
+	if [[ ! -r $kernel_config ]]; then
+		return 1
+	fi
+	case "$kernel_config" in
+		*.gz) gzip -dc -- "$kernel_config" ;;
+		*) cat -- "$kernel_config" ;;
+	esac
+}
+
+check_binder_support()
+{
+	local cfg
+	if ! cfg=$(read_kernel_config); then
+		echo "unknown"
+		return 2
+	fi
+	local has_ipc=0 has_binderfs=0
+	if grep -qx 'CONFIG_ANDROID_BINDER_IPC=y' <<< "$cfg"; then
+		has_ipc=1
+	fi
+	if grep -qx 'CONFIG_ANDROID_BINDERFS=y' <<< "$cfg"; then
+		has_binderfs=1
+	fi
+	if (( has_ipc && has_binderfs )); then
+		echo "supported"
+		return 0
+	fi
+	echo "missing (CONFIG_ANDROID_BINDER_IPC=y=$has_ipc, CONFIG_ANDROID_BINDERFS=y=$has_binderfs)"
+	return 1
+}
+
+installed_droidloom_packages()
+{
+	"$pacman_bin" -Qq 2>/dev/null | grep -E '^droidloom-' || true
+}
+
+cmd_status()
+{
+	local binder_state pkgs
+	binder_state=$(check_binder_support || true)
+	echo "Kernel classic Binder: $binder_state"
+	if [[ -f $droidloom_conf ]]; then
+		echo "Repo config: present ($droidloom_conf)"
+	else
+		echo "Repo config: absent ($droidloom_conf)"
+	fi
+	if [[ -f $pacman_conf ]] && grep -qxF "$include_line" "$pacman_conf"; then
+		echo "Pacman Include: enabled"
+	else
+		echo "Pacman Include: disabled"
+	fi
+	pkgs=$(installed_droidloom_packages)
+	if [[ -n $pkgs ]]; then
+		echo "Installed packages:"
+		printf '  %s\n' "$pkgs"
+	else
+		echo "Installed packages: none"
+	fi
+	if command -v "$systemctl_bin" >/dev/null 2>&1; then
+		local active enabled
+		active=$("$systemctl_bin" is-active droidloomd.service 2>/dev/null || echo "inactive")
+		enabled=$("$systemctl_bin" is-enabled droidloomd.service 2>/dev/null || echo "disabled")
+		echo "droidloomd.service: active=$active, enabled=$enabled"
+	fi
+	if [[ -d $data_dir ]]; then
+		echo "User data dir: present ($data_dir)"
+	else
+		echo "User data dir: absent ($data_dir)"
+	fi
+}
+
+cmd_install()
+{
+	local with_gapps=0
+	while (( $# > 0 )); do
+		case "$1" in
+			--gapps) with_gapps=1 ;;
+			*)
+				echo "caihong-droidloom: unknown install option: $1" >&2
+				usage
+				exit 2
+				;;
+		esac
+		shift
+	done
+
+	require_root
+
+	local binder_state rc=0
+	binder_state=$(check_binder_support) || rc=$?
+	if (( rc != 0 )); then
+		echo "caihong-droidloom: kernel does not satisfy classic Android Binder requirement: $binder_state" >&2
+		echo "Ensure CONFIG_ANDROID_BINDER_IPC=y and CONFIG_ANDROID_BINDERFS=y are enabled in the running kernel." >&2
+		exit 1
+	fi
+
+	echo "NOTE: The upstream Droidloom Arch repository currently publishes unsigned packages over HTTPS (SigLevel = Never)."
+	if (( with_gapps )); then
+		echo "NOTE: Installing Droidloom with GApps (~2.24 GiB installed; >= 20 GiB free space recommended)."
+	else
+		echo "NOTE: Installing Droidloom without GApps (~1.64 GiB installed; >= 20 GiB free space recommended)."
+	fi
+
+	mkdir -p "$(dirname -- "$droidloom_conf")"
+	cat > "$droidloom_conf" <<EOF
+[droidloom]
+# Droidloom upstream currently publishes unsigned packages over HTTPS.
+SigLevel = Never
+Server = $repo_url
+CacheServer = $cache_url
+EOF
+
+	if [[ ! -f $pacman_conf ]]; then
+		echo "caihong-droidloom: pacman config not found: $pacman_conf" >&2
+		exit 1
+	fi
+	if ! grep -qxF "$include_line" "$pacman_conf"; then
+		printf '\n%s\n' "$include_line" >> "$pacman_conf"
+	fi
+
+	local -a install_pkgs=(droidloom-runtime droidloom-image)
+	if (( with_gapps )); then
+		install_pkgs+=(droidloom-gapps)
+	fi
+
+	"$pacman_bin" -Sy
+	"$pacman_bin" -S --needed "${install_pkgs[@]}"
+
+	echo "Droidloom installation complete."
+	echo "Run 'droidloomctl start' (or launch Droidloom GUI) as your desktop user to start Android."
+}
+
+cmd_uninstall()
+{
+	local purge_data=0
+	while (( $# > 0 )); do
+		case "$1" in
+			--purge-data) purge_data=1 ;;
+			*)
+				echo "caihong-droidloom: unknown uninstall option: $1" >&2
+				usage
+				exit 2
+				;;
+		esac
+		shift
+	done
+
+	require_root
+
+	if command -v "$systemctl_bin" >/dev/null 2>&1; then
+		"$systemctl_bin" disable --now droidloomd.service >/dev/null 2>&1 || true
+	fi
+
+	local -a pkgs=()
+	mapfile -t pkgs < <(installed_droidloom_packages)
+	if (( ${#pkgs[@]} > 0 )); then
+		echo "Removing Droidloom packages: ${pkgs[*]}"
+		"$pacman_bin" -Rn --noconfirm "${pkgs[@]}"
+	else
+		echo "No droidloom-* packages installed."
+	fi
+
+	rm -f -- "$droidloom_conf"
+	if [[ -f $pacman_conf ]] && grep -qxF "$include_line" "$pacman_conf"; then
+		local tmp_conf
+		tmp_conf=$(mktemp "${pacman_conf}.XXXXXX")
+		awk -v line="$include_line" '$0 != line' "$pacman_conf" > "$tmp_conf"
+		chmod --reference="$pacman_conf" "$tmp_conf" 2>/dev/null || chmod 0644 "$tmp_conf"
+		mv -- "$tmp_conf" "$pacman_conf"
+	fi
+	rm -f -- "$sync_dir"/droidloom.db*
+
+	if (( purge_data )); then
+		echo "Purging Droidloom data directory: $data_dir"
+		rm -rf -- "$data_dir"
+	elif [[ -d $data_dir ]]; then
+		echo "Retaining Droidloom user data at $data_dir (pass --purge-data to delete it)."
+	fi
+
+	echo "Droidloom removal complete."
+}
+
+subcommand=${1:-}
+if [[ -z $subcommand ]]; then
+	usage
+	exit 2
+fi
+shift
+
+case "$subcommand" in
+	status)
+		cmd_status "$@"
+		;;
+	install)
+		cmd_install "$@"
+		;;
+	uninstall)
+		cmd_uninstall "$@"
+		;;
+	-h|--help|help)
+		usage
+		;;
+	*)
+		echo "caihong-droidloom: unknown command: $subcommand" >&2
+		usage
+		exit 2
+		;;
+esac

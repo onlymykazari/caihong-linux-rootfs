@@ -35,7 +35,7 @@ class PlatformManifestTests(unittest.TestCase):
             relative = f'qcom/sm8650/bps-striping-bggr10-nv12-{size}.bin'
             self.assertEqual(hashlib.sha256((firmware / relative).read_bytes()).hexdigest(),
                              checksums[relative])
-            for distribution in ('archlinuxarm', 'armada', 'omarchy'):
+            for distribution in ('archlinuxarm', 'armada', 'omarchy', 'denial'):
                 self.assertIn('usr/lib/firmware/' + relative,
                               VERIFIER.source_paths(PROJECT, distribution))
 
@@ -52,6 +52,7 @@ class PlatformManifestTests(unittest.TestCase):
                 'rootfs/archlinuxarm/usr/local/sbin/caihong-fix-kwin-brightness',
                 'rootfs/armada/etc/caihong-armada.conf',
                 'rootfs/omarchy/etc/omarchy/caihong/monitors.lua',
+                'rootfs/denial/etc/denial/caihong-session.env',
                 'firmware/qcom/test.bin', 'firmware/SOURCE.md',
                 'firmware/SHA256SUMS', 'firmware/regulatory.db',
                 'firmware-assets/caihong-ssc/root/sensors/test',
@@ -62,7 +63,7 @@ class PlatformManifestTests(unittest.TestCase):
             link = project / 'rootfs/archlinuxarm/etc/systemd/system/test.service'
             link.parent.mkdir(parents=True)
             link.symlink_to('/usr/lib/systemd/system/test.service')
-            for distribution in ('archlinuxarm', 'armada', 'omarchy'):
+            for distribution in ('archlinuxarm', 'armada', 'omarchy', 'denial'):
                 with self.subTest(distribution=distribution):
                     paths = VERIFIER.source_paths(project, distribution)
                     prefix = 'usr/share/caihong-platform/defaults/'
@@ -79,15 +80,17 @@ class PlatformManifestTests(unittest.TestCase):
                                      distribution == 'armada')
                     self.assertEqual(prefix + 'etc/omarchy/caihong/monitors.lua' in paths,
                                      distribution == 'omarchy')
+                    self.assertEqual(prefix + 'etc/denial/caihong-session.env' in paths,
+                                     distribution == 'denial')
                     self.assertEqual('usr/local/sbin/caihong-fix-kwin-brightness' in paths,
-                                     distribution != 'omarchy')
+                                     distribution not in ('omarchy', 'denial'))
                     self.assertEqual(prefix + 'etc/sudoers.d/10-alarm' in paths,
-                                     distribution in ('archlinuxarm', 'omarchy'))
+                                     distribution in ('archlinuxarm', 'omarchy', 'denial'))
 
     def test_missing_runtime_dependency_is_rejected_for_both_distributions(self):
         for distribution, dependencies in VERIFIER.RUNTIME_PACKAGES.items():
             with self.subTest(distribution=distribution):
-                prefix = 'depend = ' if distribution in ('archlinuxarm', 'omarchy') else ''
+                prefix = 'depend = ' if distribution in ('archlinuxarm', 'omarchy', 'denial') else ''
                 metadata = '\n'.join(prefix + dependency for dependency in dependencies)
                 VERIFIER.verify_dependencies(metadata, distribution)
                 for dependency in dependencies:

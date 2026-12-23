@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Launch Denial with Caihong's declarative session profile and Wayland/IME defaults.
+set -euo pipefail
+
+env_file=${CAIHONG_DENIAL_SESSION_ENV:-/etc/denial/caihong-session.env}
+session_bin=${CAIHONG_DENIAL_SESSION_BIN:-/usr/bin/denial-session}
+
+profile=mobile
+no_vulkan=0
+start_locked=0
+
+if [[ -r $env_file ]]; then
+	while IFS= read -r raw_line || [[ -n $raw_line ]]; do
+		line=${raw_line%%#*}
+		line=${line#"${line%%[![:space:]]*}"}
+		line=${line%"${line##*[![:space:]]}"}
+		[[ -n $line && $line == *=* ]] || continue
+		key=${line%%=*}
+		value=${line#*=}
+		key=${key%"${key##*[![:space:]]}"}
+		value=${value#"${value%%[![:space:]]*}"}
+		if [[ $value == \"*\" && $value == *\" ]]; then
+			value=${value#\"}
+			value=${value%\"}
+		elif [[ $value == \'*\' && $value == *\' ]]; then
+			value=${value#\'}
+			value=${value%\'}
+		fi
+		case "$key" in
+			DENIAL_SHELL_PROFILE) profile=$value ;;
+			DENIAL_NO_VULKAN) no_vulkan=$value ;;
+			DENIAL_START_LOCKED) start_locked=$value ;;
+		esac
+	done < "$env_file"
+fi
+
+case "$profile" in
+	mobile)
+		export DENIAL_SHELL_PROFILE=mobile
+		;;
+	desktop)
+		unset DENIAL_SHELL_PROFILE
+		;;
+	*)
+		echo "caihong-denial-session: unknown DENIAL_SHELL_PROFILE='$profile', defaulting to mobile" >&2
+		export DENIAL_SHELL_PROFILE=mobile
+		;;
+esac
+
+if [[ $no_vulkan == 1 ]]; then
+	export DENIAL_NO_VULKAN=1
+else
+	unset DENIAL_NO_VULKAN
+fi
+
+export XMODIFIERS="${XMODIFIERS:-@im=fcitx}"
+export QT_IM_MODULE="${QT_IM_MODULE:-fcitx}"
+export SDL_IM_MODULE="${SDL_IM_MODULE:-fcitx}"
+export MOZ_ENABLE_WAYLAND="${MOZ_ENABLE_WAYLAND:-1}"
+
+extra_args=()
+if [[ $start_locked == 1 ]]; then
+	has_start_locked=0
+	for arg in "$@"; do
+		if [[ $arg == --start-locked ]]; then
+			has_start_locked=1
+			break
+		fi
+	done
+	if (( ! has_start_locked )); then
+		extra_args+=(--start-locked)
+	fi
+fi
+
+exec "$session_bin" "${extra_args[@]}" "$@"
