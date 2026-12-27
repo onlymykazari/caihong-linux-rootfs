@@ -330,6 +330,15 @@ esac
 
 
 class OmarchyBuildInvariantTests(unittest.TestCase):
+    def test_seatd_can_bind_its_socket_under_protect_system_strict(self):
+        seatd_dropin = "etc/systemd/system/seatd.service.d/10-caihong-run-writable.conf"
+        self.assertIn(
+            "[Service]\nReadWritePaths=/run\n",
+            (PROJECT / "rootfs/omarchy" / seatd_dropin).read_text(),
+        )
+        self.assertIn(seatd_dropin, VERIFIER)
+        self.assertIn("multi-user.target.wants/seatd.service", VERIFIER)
+
     def test_omarchy_packager_uses_platform_package_and_omarchy_mirrors(self):
         self.assertIn("CAIHONG_PLATFORM_PACKAGE_OMARCHY", PACKAGER)
         self.assertIn("pkgname = caihong-platform-omarchy", PACKAGER)

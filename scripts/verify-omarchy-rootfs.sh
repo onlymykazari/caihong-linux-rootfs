@@ -32,6 +32,7 @@ etc/systemd/system/caihong-grow-rootfs.service
 etc/systemd/system/caihong-autocharge.service
 etc/systemd/system/caihong-auto-brightness.service
 etc/systemd/system/caihong-bluetooth-autostart.service
+etc/systemd/system/seatd.service.d/10-caihong-run-writable.conf
 usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf
 usr/libexec/caihong-platform/bluetoothd
 etc/systemd/system/caihong-hardware-mac.service
@@ -56,6 +57,7 @@ etc/systemd/system/multi-user.target.wants/caihong-wifi-regdom.service
 etc/systemd/system/multi-user.target.wants/caihong-pacman-sandbox.service
 etc/systemd/system/multi-user.target.wants/caihong-auto-brightness.service
 etc/systemd/system/multi-user.target.wants/sshd.service
+etc/systemd/system/multi-user.target.wants/seatd.service
 etc/systemd/system/display-manager.service
 etc/greetd/config.toml
 etc/systemd/system/timers.target.wants/caihong-pen-autoconnect.timer
@@ -139,6 +141,10 @@ if grep -qx 'DisableSandboxFilesystem' "$target/etc/pacman.conf"; then
 fi
 grep -qx '\[omarchy\]' "$target/etc/pacman.conf" || {
 	echo "Omarchy pacman.conf is missing [omarchy] repository" >&2
+	exit 1
+}
+grep -qx 'ReadWritePaths=/run' "$target/etc/systemd/system/seatd.service.d/10-caihong-run-writable.conf" || {
+	echo "Omarchy rootfs must let seatd write to /run: its unit sets ProtectSystem=strict" >&2
 	exit 1
 }
 

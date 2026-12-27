@@ -31,6 +31,7 @@ etc/systemd/system/caihong-grow-rootfs.service
 etc/systemd/system/caihong-autocharge.service
 etc/systemd/system/caihong-auto-brightness.service
 etc/systemd/system/caihong-bluetooth-autostart.service
+etc/systemd/system/seatd.service.d/10-caihong-run-writable.conf
 usr/lib/systemd/system/bluetooth.service.d/10-caihong-report-map.conf
 usr/libexec/caihong-platform/bluetoothd
 etc/systemd/system/caihong-hardware-mac.service
@@ -53,6 +54,7 @@ etc/systemd/system/multi-user.target.wants/caihong-ssc.service
 etc/systemd/system/multi-user.target.wants/caihong-wifi-regdom.service
 etc/systemd/system/multi-user.target.wants/caihong-auto-brightness.service
 etc/systemd/system/multi-user.target.wants/sshd.service
+etc/systemd/system/multi-user.target.wants/seatd.service
 etc/systemd/system/display-manager.service
 etc/systemd/system/timers.target.wants/caihong-pen-autoconnect.timer
 etc/systemd/system/timers.target.wants/caihong-pen-charge.timer
@@ -132,6 +134,10 @@ grep -qx 'DENIAL_SHELL_PROFILE=mobile' "$target/etc/denial/caihong-session.env" 
 }
 grep -q '/usr/local/bin/caihong-denial-session' "$target/etc/greetd/config.toml" || {
 	echo "Denial greetd config must launch /usr/local/bin/caihong-denial-session" >&2
+	exit 1
+}
+grep -qx 'ReadWritePaths=/run' "$target/etc/systemd/system/seatd.service.d/10-caihong-run-writable.conf" || {
+	echo "Denial rootfs must let seatd write to /run: its unit sets ProtectSystem=strict" >&2
 	exit 1
 }
 if grep -qx 'DisableSandboxFilesystem' "$target/etc/pacman.conf"; then

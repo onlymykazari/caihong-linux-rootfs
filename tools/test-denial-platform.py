@@ -372,6 +372,16 @@ class DenialBuildInvariantTests(unittest.TestCase):
     def test_auto_brightness_daemon_matches_omarchy(self):
         self.assertEqual(DENIAL_AUTO_BRIGHTNESS.read_bytes(), OMARCHY_AUTO_BRIGHTNESS.read_bytes())
 
+    def test_seatd_can_bind_its_socket_under_protect_system_strict(self):
+        seatd_dropin = "etc/systemd/system/seatd.service.d/10-caihong-run-writable.conf"
+        for distribution in ("denial", "omarchy"):
+            self.assertIn(
+                "[Service]\nReadWritePaths=/run\n",
+                (PROJECT / "rootfs" / distribution / seatd_dropin).read_text(),
+            )
+        self.assertIn(seatd_dropin, VERIFIER)
+        self.assertIn("multi-user.target.wants/seatd.service", VERIFIER)
+
     def test_default_session_profile_is_mobile(self):
         self.assertIn("DENIAL_SHELL_PROFILE=mobile", SESSION_ENV)
         self.assertIn("DENIAL_NO_VULKAN=0", SESSION_ENV)
