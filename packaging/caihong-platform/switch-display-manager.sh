@@ -21,10 +21,9 @@ if [ "${CAIHONG_PLATFORM_SKIP_DISPLAY_MANAGER:-0}" = 1 ]; then
 	exit 0
 fi
 
-if [ -r "$root/usr/share/caihong-platform/distribution" ]; then
-	case "$(cat "$root/usr/share/caihong-platform/distribution")" in
-		omarchy|denial) exit 0 ;;
-	esac
+if [ -r "$root/usr/share/caihong-platform/distribution" ] &&
+	[ "$(cat "$root/usr/share/caihong-platform/distribution")" = omarchy ]; then
+	exit 0
 fi
 
 # Only the incremental update installer is allowed to replace SDDM.  Image

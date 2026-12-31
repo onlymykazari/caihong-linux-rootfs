@@ -131,14 +131,12 @@ class OmarchyHelperTests(unittest.TestCase):
         cfg_ok = self.work / "config.ok"
         cfg_ok.write_text(
             "\n".join(mod.REQUIRED_CONFIGS)
-            + "\nCONFIG_RUST=y\nCONFIG_ANDROID_BINDER_IPC_RUST=y\n"
-            + 'CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,ipe,bpf"\n'
+            + '\nCONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,ipe,bpf"\n'
         )
         cfg_no_lsm = self.work / "config.nolsm"
         cfg_no_lsm.write_text(
             "\n".join(mod.REQUIRED_CONFIGS)
-            + "\nCONFIG_RUST=y\nCONFIG_ANDROID_BINDER_IPC_RUST=y\n"
-            + 'CONFIG_LSM="lockdown,yama,bpf"\n'
+            + '\nCONFIG_LSM="lockdown,yama,bpf"\n'
         )
 
         common = [
